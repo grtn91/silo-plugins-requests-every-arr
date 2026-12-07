@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -29,7 +31,7 @@ func TestDescribeKeepsOwnErrors(t *testing.T) {
 		t.Fatalf("Describe = %q", got)
 	}
 	err := fmt.Errorf("%w (https://a to https://b)", safehttp.ErrCrossOriginRedirect)
-	if got := Describe("Seerr", err); !strings.Contains(got, "redirect to another origin refused") {
+	if got := Describe("Seerr", err); strings.Contains(got, "https://b") || !strings.Contains(got, "redirected to another address") {
 		t.Fatalf("Describe = %q", got)
 	}
 }
@@ -53,5 +55,36 @@ func TestScrub(t *testing.T) {
 	}
 	if keep := Scrub("No files found are eligible for import in /movies/Dune (2021)"); keep != "No files found are eligible for import in /movies/Dune (2021)" {
 		t.Errorf("Scrub changed ordinary text: %q", keep)
+	}
+}
+
+// A real refused redirect: net/http puts the raw Location in the error.
+func TestDescribeRefusedRedirectHidesLocation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://elsewhere.invalid/cb?token=s3cr3t", http.StatusFound)
+	}))
+	defer srv.Close()
+	var out map[string]any
+	err := safehttp.New(srv.URL, "k").GetJSON(context.Background(), "/x", &out)
+	got := Describe("Seerr", fmt.Errorf("seerr: list servers: %w", err))
+	if err == nil || strings.Contains(got, "s3cr3t") || strings.Contains(got, "elsewhere") || !strings.Contains(got, "redirected") {
+		t.Fatalf("err = %v, Describe = %q", err, got)
+	}
+}
+
+func TestScrubKeepsTitlesAndRedactsKeys(t *testing.T) {
+	keep := "Imported The-Lord-of-the-Rings-The-Fellowship-of-the-Ring-2001-Extended-1080p.mkv"
+	if got := Scrub(keep); got != keep {
+		t.Errorf("Scrub(%q) = %q", keep, got)
+	}
+	for _, in := range []string{
+		`password: "two words"`,
+		`{"apiKey":"MTY5ODc2NTQzMjEwOTg3NjU0MzIxMGFiY2RlZg=="}`,
+		"key MTY5ODc2NTQzMjEwOTg3NjU0MzIxMGFiY2RlZg== seen",
+	} {
+		got := Scrub(in)
+		if strings.Contains(got, "words") || strings.Contains(got, "MTY5ODc2") {
+			t.Errorf("Scrub(%q) = %q", in, got)
+		}
 	}
 }

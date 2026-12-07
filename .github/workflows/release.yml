@@ -31,7 +31,9 @@ jobs:
           # Every version, from a pushed tag, the latest tag or the manifest,
           # must be plain MAJOR.MINOR.PATCH before it is used anywhere: it
           # ends up in a tag, a commit message, ldflags and file names.
-          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          # No leading zeros and at most 9 digits per part, so the parts are
+          # plain decimal numbers for the shell's arithmetic.
+          semver='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
           check() {
             if ! [[ "$1" =~ $semver ]]; then
               echo "::error::not a MAJOR.MINOR.PATCH version: $2"

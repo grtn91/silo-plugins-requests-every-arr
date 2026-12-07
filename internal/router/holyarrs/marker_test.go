@@ -46,7 +46,7 @@ func TestRetryKeepsTheRequestPicks(t *testing.T) {
 	}
 	picked := f.conn("c1", map[string]any{"movie_library_folder": "11", "movie_pick_rules": "7"})
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, picked))
-	if tg.ExternalId != "101~a7.11.h" {
+	if tg.ExternalId != "101~a7.11.h.standard" {
 		t.Fatalf("target = %+v", tg)
 	}
 	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: tg.ExternalId}}, f.conn("c1", nil))
@@ -85,11 +85,11 @@ func TestApprovedButAddingKeepsTheMarker(t *testing.T) {
 func TestMarkedAskForAnotherTitleIsNotApproved(t *testing.T) {
 	f := newFake(t)
 	// The connection now points at a HolyArrs where ask 1 is another title.
-	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "11", Ref: "tmdb:11", State: holyarrs.StateAsked})
-	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", FourK: true, State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "11", Ref: "tmdb:11", Quality: "standard", State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "4k", FourK: true, State: holyarrs.StateAsked})
 	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{
-		{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a0.0.h"},
-		{Quality: "1080p", ConnectionId: "c1", ExternalId: "2~a0.0.h"}, // an HD marker on a 4K ask
+		{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a0.0.h.standard"},
+		{Quality: "1080p", ConnectionId: "c1", ExternalId: "2~a0.0.h.standard"}, // an HD marker on a 4K ask
 	}, f.conn("c1", nil))
 	if _, approves, _ := f.counts(); approves != 0 {
 		t.Fatalf("approves = %d, want 0", approves)
@@ -101,7 +101,7 @@ func TestMarkedAskForAnotherTitleIsNotApproved(t *testing.T) {
 
 func TestMalformedIDIsNeitherReadNorApproved(t *testing.T) {
 	f := newFake(t)
-	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "standard", State: holyarrs.StateAsked})
 	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a7.x.h"}}, f.conn("c1", nil))
 	if len(sts) != 0 {
 		t.Fatalf("statuses = %+v", sts)
@@ -184,5 +184,101 @@ func TestMessagesAreScrubbed(t *testing.T) {
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
 	if strings.Contains(tg.Message, testKey) || strings.Contains(tg.Message, "hak_ABC") || !strings.Contains(tg.Message, "kept the copy") {
 		t.Fatalf("message = %q", tg.Message)
+	}
+}
+
+// Fulfill joins an ask someone approved that HolyArrs is still adding: the
+// approval is owed until settled, so a rollback to waiting is retried.
+func TestJoinedAddingAskKeepsTheMarker(t *testing.T) {
+	f := newFake(t)
+	f.addAsk(holyarrs.Ask{ID: 5, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "standard",
+		State: holyarrs.StateApproved, Adding: true})
+	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+	if tg.ExternalId != "5~a0.0.h.standard" {
+		t.Fatalf("target = %+v", tg)
+	}
+	f.mu.Lock()
+	f.find(5).State, f.find(5).Adding = holyarrs.StateAsked, false // ErrNotAddedSlow rollback
+	f.mu.Unlock()
+	checkStatusFor(t, movie, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: tg.ExternalId}}, f.conn("c1", nil))
+	if _, approves, _ := f.counts(); approves != 1 {
+		t.Fatalf("approves = %d, want the rolled-back ask approved", approves)
+	}
+}
+
+// A 4K marker matches only an ask in its recorded line; a repointed
+// connection whose ask has the same id but is a standard ask is not approved.
+func TestFourKMarkerOnAStandardAskIsNotApproved(t *testing.T) {
+	f := newFake(t)
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "standard", State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "own-uhd", State: holyarrs.StateAsked})
+	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{
+		{Quality: "2160p", ConnectionId: "c1", ExternalId: "1~a0.0.k.4k"},
+		// An HD marker on the connection's own 4K line: the line differs.
+		{Quality: "1080p", ConnectionId: "c1", ExternalId: "2~a0.0.h.standard"},
+	}, f.conn("c1", nil))
+	if _, approves, _ := f.counts(); approves != 0 || len(sts) != 2 {
+		t.Fatalf("approves = %d statuses = %+v", approves, sts)
+	}
+}
+
+// A 4K marker with options was not written by the plugin: not even read.
+func TestFourKMarkerWithOptionsIsIgnored(t *testing.T) {
+	f := newFake(t)
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "4k", FourK: true, State: holyarrs.StateAsked})
+	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{{Quality: "2160p", ConnectionId: "c1", ExternalId: "1~a7.11.k.4k"}}, f.conn("c1", nil))
+	if _, approves, _ := f.counts(); approves != 0 || len(sts) != 0 {
+		t.Fatalf("approves = %d statuses = %+v", approves, sts)
+	}
+}
+
+// HolyArrs joins a TVDB-only request to an ask made by TMDB. A poll could
+// not tell that ask again from the request's ids, so no marker is written
+// and the message says to approve it in HolyArrs.
+func TestJoinedAskTheRequestCannotIdentifyGetsNoMarker(t *testing.T) {
+	f := newFake(t)
+	f.onApprove = func(w http.ResponseWriter, id int64) bool {
+		reply(w, 503, map[string]string{"error": "slow"})
+		return true
+	}
+	f.onCreate = func(w http.ResponseWriter, body holyarrs.AskBody) bool {
+		a := &holyarrs.Ask{ID: 9, Kind: "show", TMDBID: "1399", Ref: "tmdb:1399", Quality: "standard", State: holyarrs.StateAsked}
+		f.asks = append(f.asks, a)
+		reply(w, 200, map[string]any{"ask": a, "joined": true})
+		return true
+	}
+	tvdbOnly := &pluginv1.RequestDescriptor{MediaType: "series", Title: "GoT", ExternalIds: map[string]string{"tvdb": "121361"}}
+	tg := one(t, fulfill(t, tvdbOnly, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+	if tg.ExternalId != "9" || !strings.Contains(tg.Message, "approve it in HolyArrs") {
+		t.Fatalf("target = %+v", tg)
+	}
+}
+
+func TestHolyArrsApprovalRefusesAnIdentityWithoutRole(t *testing.T) {
+	for name, edit := range map[string]func(m map[string]any){
+		"no role":  func(m map[string]any) { delete(m, "role") },
+		"no perms": func(m map[string]any) { delete(m, "perms") },
+		"odd role": func(m map[string]any) { m["role"] = "superuser" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			edit(f.me)
+			tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", map[string]any{"approval_mode": "holyarrs"})))
+			if tg.Status != "failed" {
+				t.Fatalf("target = %+v", tg)
+			}
+			if creates, _, _ := f.counts(); creates != 0 {
+				t.Fatalf("creates = %d", creates)
+			}
+		})
+	}
+}
+
+func TestUnknownStateIsNotPassedOn(t *testing.T) {
+	f := newFake(t)
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", State: "weird state: apikey=abc"})
+	sts := checkStatus(t, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1"}}, f.conn("c1", nil))
+	if len(sts) != 1 || sts[0].ExternalStatus != "unknown" {
+		t.Fatalf("statuses = %+v", sts)
 	}
 }

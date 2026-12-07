@@ -179,10 +179,15 @@ Retries: Silo's status poll sends the connection's saved config, without
 route overrides or request picks (`silo-server/internal/requests/service.go`,
 CheckStatus `Config: in.PluginConfig`). Fulfill therefore records an approval
 it could not settle in the target's external id,
-`<ask id>~a<pick rules id>.<library folder id>.<h|k>`; a plain `<ask id>` is
-only read. CheckStatus approves a marked ask with exactly the recorded body,
-after checking kind, title and tier, and drops any id that matches neither
-form. The marker is never sent to HolyArrs.
+`<ask id>~a<pick rules id>.<library folder id>.<h|k>.<quality line>`; a plain
+`<ask id>` is only read. This includes an ask Fulfill joined that is still
+being added, since HolyArrs may roll it back. CheckStatus approves a marked
+ask with exactly the recorded body, after checking kind, title, tier and
+quality line, and drops any id that matches neither form (a 4K marker with
+options included). An ask the request's own ids cannot identify again (for
+example a TVDB-only request joined to an ask made by TMDB) gets no marker;
+its message says to approve it in HolyArrs. The marker is never sent to
+HolyArrs. Unknown ask states and step names reach Silo as `unknown`.
 
 Race: `decideAsk` approves `turned_down` asks too and the approve call has no
 expected-state precondition, so an approval sent while an admin turns the ask

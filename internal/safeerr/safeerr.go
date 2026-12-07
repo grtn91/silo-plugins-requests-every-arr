@@ -47,7 +47,13 @@ func classify(service string, err error) (inner, local string) {
 		return se.Error(), Status(service, se.StatusCode)
 	}
 	if errors.Is(err, safehttp.ErrCrossOriginRedirect) {
-		return "", ""
+		// net/http wraps it in a url.Error carrying the raw Location; only
+		// the fact is passed on.
+		inner := err.Error()
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			inner = ue.Error()
+		}
+		return inner, service + " redirected to another address, which the plugin does not follow with the API key; check the base URL"
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return err.Error(), service + " did not answer in time"
@@ -99,13 +105,33 @@ func Status(service string, code int) string {
 }
 
 // secretish matches strings that look like credentials: HolyArrs key and
-// token prefixes, key=value pairs naming a key, token or password, bearer
-// tokens, and long hex or base64 runs such as *arr and Seerr API keys.
+// token prefixes, key=value pairs naming a key, token or password (quoted
+// values whole, JSON keys included), bearer tokens, and long hex runs such as
+// *arr API keys.
 var secretish = regexp.MustCompile(`(?i)\b(?:hak|hap)_[A-Za-z0-9]+|` +
-	`(?:api[_-]?key|apikey|token|password|secret|authorization)\s*[=:]\s*\S+|` +
+	`(?:api[_-]?key|apikey|token|password|secret|authorization)"?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)|` +
 	`bearer\s+\S+|` +
-	`\b[A-Fa-f0-9]{24,}\b|` +
-	`\b[A-Za-z0-9+/_-]{32,}={0,2}`)
+	`\b[A-Fa-f0-9]{24,}\b`)
+
+// base64ish is a long run of base64 characters, such as a Seerr API key. A
+// run counts only with upper case, lower case and a digit and no separator,
+// so long file names and titles ("The-Lord-of-the-Rings…") stay.
+var base64ish = regexp.MustCompile(`[A-Za-z0-9+/]{32,}={0,2}`)
+
+func keyLike(s string) bool {
+	var upper, lower, digit bool
+	for _, c := range s {
+		switch {
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= 'a' && c <= 'z':
+			lower = true
+		case c >= '0' && c <= '9':
+			digit = true
+		}
+	}
+	return upper && lower && digit
+}
 
 // Scrub removes anything credential-like from backend-authored text that is
 // passed on on purpose (a HolyArrs notice or problem), and every occurrence
@@ -116,5 +142,11 @@ func Scrub(s string, known ...string) string {
 			s = strings.ReplaceAll(s, k, "[redacted]")
 		}
 	}
-	return secretish.ReplaceAllString(s, "[redacted]")
+	s = secretish.ReplaceAllString(s, "[redacted]")
+	return base64ish.ReplaceAllStringFunc(s, func(m string) string {
+		if keyLike(m) {
+			return "[redacted]"
+		}
+		return m
+	})
 }

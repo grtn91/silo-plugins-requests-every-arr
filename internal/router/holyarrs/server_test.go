@@ -77,7 +77,7 @@ func TestFulfillApprovalWithoutPermissionKeepsTheID(t *testing.T) {
 	f.setPerms("ask")
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
 	// The approval is still owed: the id carries it for CheckStatus.
-	if tg.Status != "queued" || tg.ExternalId != "101~a0.0.h" || tg.ExternalStatus != "asked" {
+	if tg.Status != "queued" || tg.ExternalId != "101~a0.0.h.standard" || tg.ExternalStatus != "asked" {
 		t.Fatalf("target = %+v", tg)
 	}
 	if !strings.Contains(tg.Message, "not approved yet") || !strings.Contains(tg.Message, "403") {
@@ -92,7 +92,7 @@ func TestFulfillApprovalFailureAfterCreatePreservesTheID(t *testing.T) {
 		return true
 	}
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.Status != "queued" || tg.ExternalId != "101~a0.0.h" || !strings.Contains(tg.Message, "retried") {
+	if tg.Status != "queued" || tg.ExternalId != "101~a0.0.h.standard" || !strings.Contains(tg.Message, "retried") {
 		t.Fatalf("target = %+v", tg)
 	}
 }
@@ -519,12 +519,12 @@ func checkStatusFor(t *testing.T, d *pluginv1.RequestDescriptor, refs []*pluginv
 
 func TestCheckStatusRetriesApproval(t *testing.T) {
 	f := newFake(t)
-	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", State: holyarrs.StateAsked})
-	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "standard", State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", Quality: "standard", State: holyarrs.StateAsked})
 	// Only the id decides: a marked target is approved, a plain one never,
 	// whatever the saved config says.
 	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{
-		{Quality: "1080p", ConnectionId: "auto", ExternalId: "1~a0.0.h"},
+		{Quality: "1080p", ConnectionId: "auto", ExternalId: "1~a0.0.h.standard"},
 		{Quality: "1080p", ConnectionId: "manual", ExternalId: "2"},
 	}, f.conn("auto", nil), f.conn("manual", nil))
 	if len(sts) != 2 || sts[0].ExternalStatus != "approved/searching" || sts[1].ExternalStatus != "asked" {
@@ -705,7 +705,7 @@ func TestCheckStatusRetriesApprovalWithPickRules(t *testing.T) {
 	f := newFake(t)
 	f.addAsk(holyarrs.Ask{ID: 1, Kind: "show", TMDBID: "1399", Ref: "tmdb:1399", Quality: "standard", State: holyarrs.StateAsked})
 	// The rules come from the id, not from the saved config (which has none).
-	checkStatusFor(t, show, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a8.0.h"}}, f.conn("c1", nil))
+	checkStatusFor(t, show, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a8.0.h.standard"}}, f.conn("c1", nil))
 	if len(f.approveRules) != 1 || f.approveRules[0] != 8 {
 		t.Fatalf("approveRules = %v", f.approveRules)
 	}

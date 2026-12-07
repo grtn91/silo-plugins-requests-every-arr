@@ -126,14 +126,23 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 	// skip the review the admin chose: check it once per connection, fresh,
 	// before any ask is made. The check is shared by the HD and 4K targets.
 	refused := map[string]string{}
-	for _, j := range jobs {
-		if j.conn.AutoApprove {
-			continue
+	{
+		var mu sync.Mutex
+		var pre sync.WaitGroup
+		seen := map[string]bool{}
+		for _, j := range jobs {
+			if j.conn.AutoApprove || seen[j.conn.ID] {
+				continue
+			}
+			seen[j.conn.ID] = true
+			pre.Go(func() {
+				msg := reviewProblem(ctx, j.conn)
+				mu.Lock()
+				refused[j.conn.ID] = msg
+				mu.Unlock()
+			})
 		}
-		if _, done := refused[j.conn.ID]; done {
-			continue
-		}
-		refused[j.conn.ID] = reviewProblem(ctx, j.conn)
+		pre.Wait()
 	}
 	targets := make([]*pluginv1.FulfillmentTarget, len(jobs))
 	var wg sync.WaitGroup
@@ -168,13 +177,17 @@ func reviewProblem(ctx context.Context, conn Connection) string {
 	return reviewAccountProblem(me)
 }
 
-// reviewAccountProblem checks an account for approval in HolyArrs.
+// reviewAccountProblem checks an account for approval in HolyArrs. It fails
+// closed: an answer that does not name a known non-owner role and list the
+// account's permissions is refused.
 func reviewAccountProblem(me *holyarrs.Me) string {
 	switch {
+	case me.Role != "admin" && me.Role != "member" && me.Role != "owner", me.Perms == nil:
+		return "approval is set to HolyArrs, but HolyArrs did not say which role and permissions the account has, so the plugin cannot tell whether HolyArrs would approve its requests on its own"
 	case me.Role == "owner":
 		return "approval is set to HolyArrs, but the API key belongs to HolyArrs' owner, whose requests HolyArrs can approve on its own; use a dedicated account"
 	case me.Has(holyarrs.PermAutoApprove):
-		return fmt.Sprintf("approval is set to HolyArrs, but the HolyArrs account %q has the auto_approve permission, so HolyArrs would approve its requests without an admin; remove that permission or set approval to Silo", me.Name)
+		return "approval is set to HolyArrs, but the HolyArrs account has the auto_approve permission, so HolyArrs would approve its requests without an admin; remove that permission or set approval to Silo"
 	}
 	return ""
 }
@@ -279,18 +292,28 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	// retry is recorded in the external id (see targetref.go).
 	body := conn.ApproveFor(ask, q.GetIs4K())
 	var pending *pendingApproval
-	if ask.State == holyarrs.StateAsked && conn.AutoApprove {
-		var note string
-		ask, note = approve(ctx, client, ask, body)
-		if note != "" {
-			notes = append(notes, note)
+	if conn.AutoApprove {
+		if ask.State == holyarrs.StateAsked {
+			var note string
+			ask, note = approve(ctx, client, ask, body)
+			if note != "" {
+				notes = append(notes, note)
+			}
+		} else if !body.Empty() && ask.State != holyarrs.StateTurnedDown {
+			// Said, not hidden: the request runs on the settings it was approved with.
+			notes = append(notes, choicesNotApplied(body))
 		}
+		// Owed until settled, whether this call approved it or joined an ask
+		// someone approved that HolyArrs is still adding (and may roll back).
+		// A poll can approve it only if it can tell the ask again, so an ask
+		// the request's own ids do not identify is left to HolyArrs.
 		if !settled(ask) {
-			pending = &pendingApproval{Body: body, FourK: q.GetIs4K()}
+			if stillFor(ask, t, q.GetIs4K(), ask.Quality) {
+				pending = &pendingApproval{Body: body, FourK: q.GetIs4K(), Line: ask.Quality}
+			} else {
+				notes = append(notes, "if HolyArrs puts it back to waiting, approve it in HolyArrs: this request's ids do not identify the HolyArrs request for a retry")
+			}
 		}
-	} else if conn.AutoApprove && !body.Empty() && ask.State != holyarrs.StateAsked && ask.State != holyarrs.StateTurnedDown {
-		// Said, not hidden: the request runs on the settings it was approved with.
-		notes = append(notes, choicesNotApplied(body))
 	}
 	mapped := holyarrs.MapStatus(ask)
 	target.ExternalId = formatTargetRef(ask.ID, pending)
@@ -460,7 +483,7 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		}
 		statuses = append(statuses, statusOf(ref, ask, nil, cs.conn.APIKey))
 		if tref.Pending != nil && ask.State == holyarrs.StateAsked {
-			if titleErr == nil && stillFor(ask, t, tref.Pending.FourK) {
+			if titleErr == nil && stillFor(ask, t, tref.Pending.FourK, tref.Pending.Line) {
 				waiting = append(waiting, pending{cs, ask, tref.Pending, len(statuses) - 1, ref.GetExternalId()})
 			} else {
 				statuses[len(statuses)-1].Message = joinMessages(statuses[len(statuses)-1].GetMessage(),
@@ -500,14 +523,13 @@ func statusOf(ref *pluginv1.TargetRef, ask *holyarrs.Ask, notes []string, apiKey
 }
 
 // stillFor reports whether ask is still the ask a marked target was made
-// for: same kind and title, and the same copy (4K or not).
-func stillFor(ask *holyarrs.Ask, t title, fourK bool) bool {
-	if ask.Kind != t.match.Kind || !t.match.Identifies(*ask) {
+// for: same kind and title, the same quality line, and the same copy (an HD
+// target never matches a 4K ask; a 4K target's ask may be in an own line the
+// connection keeps as its 4K copy, which HolyArrs does not flag as 4K).
+func stillFor(ask *holyarrs.Ask, t title, fourK bool, line string) bool {
+	if ask.Kind != t.match.Kind || !t.match.Identifies(*ask) || ask.Quality != line {
 		return false
 	}
-	// An HD target never matches a 4K ask. A 4K target's ask is a 4K ask, or
-	// one in an own line the connection keeps as its 4K copy, which HolyArrs
-	// does not flag as 4K.
 	return fourK || !ask.FourK
 }
 

@@ -1,5 +1,7 @@
 package holyarrs
 
+import "regexp"
+
 // Silo's host-normalized target statuses (request_router.v1
 // FulfillmentTarget.status / TargetStatus.status). Silo treats completed and
 // failed as final and stops polling the target.
@@ -50,7 +52,7 @@ func MapStatus(a *Ask) Mapped {
 		return mapApproved(a)
 	}
 	// A state this plugin does not know: keep polling rather than guess.
-	return Mapped{Status: SiloQueued, External: a.State}
+	return Mapped{Status: SiloQueued, External: token(a.State)}
 }
 
 func mapApproved(a *Ask) Mapped {
@@ -72,7 +74,7 @@ func mapApproved(a *Ask) Mapped {
 		// next readiness check.
 		return Mapped{Status: SiloQueued, External: StateApproved}
 	}
-	ext := StateApproved + "/" + a.Step.Kind
+	ext := StateApproved + "/" + token(a.Step.Kind)
 	switch a.Step.Kind {
 	case StepDownloading:
 		return Mapped{Status: SiloDownloading, External: ext}
@@ -98,4 +100,17 @@ func mapApproved(a *Ask) Mapped {
 			Wording: &Wording{Label: "Not monitored", Detail: "Part of it is not monitored in HolyArrs, so it will not be fetched until an admin turns it on."}}
 	}
 	return Mapped{Status: SiloQueued, External: ext}
+}
+
+// tokenPattern is what a HolyArrs state or step name looks like.
+var tokenPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// token passes on a state or step name only when it looks like one: Silo
+// stores and logs the external status, so arbitrary backend text never
+// reaches it.
+func token(s string) string {
+	if tokenPattern.MatchString(s) {
+		return s
+	}
+	return "unknown"
 }

@@ -94,9 +94,10 @@ the Silo target.
 **HolyArrs, in Silo:** the plugin approves the HolyArrs request with the
 chosen Pick rules and Library folder. With HolyArrs storage groups on and the
 folder left on *HolyArrs default*, the groups place the title. A *manual*
-group leaves the folder to a person: the target stays queued and says so; pick
-a folder for the connection, let the approver pick one, or approve it in
-HolyArrs.
+group leaves the folder to a person: the target stays queued and says so.
+Approve that request in HolyArrs, picking the folder there. Picking a folder
+for the connection, or letting the approver pick one, helps later requests,
+not one already waiting.
 
 The approval is decided when Silo hands the request over, with that
 request's route overrides and picks. If it does not go through (HolyArrs was
@@ -170,8 +171,9 @@ GOWORK=off go build ./...
 GOWORK=off go test -race ./...
 ```
 
-`GOPRIVATE` must cover `github.com/Silo-Server/*` and `github.com/grtn91/*`
-(CI sets `GOPROXY=direct`). Releases run from a `v*` tag or a manual dispatch of
+`GOPRIVATE` must cover `github.com/grtn91/silo-plugin-sdk`, the SDK fork that
+go.mod's replace points at; every other module comes through the Go proxy.
+Releases run from a `v*` tag or a manual dispatch of
 the Release workflow, which builds linux/amd64, linux/arm64, darwin/arm64 and
 freebsd/amd64 and publishes the binaries, per-platform manifests and
 checksums.

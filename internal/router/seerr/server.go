@@ -83,12 +83,17 @@ func resolveRequesterUserID(ctx context.Context, client *httpclient.Client, conn
 		log.Printf("seerr: user lookup failed for %q: %s", email, safeerr.Describe("Seerr", err))
 		return 0, true
 	}
-	if user != nil {
+	if user != nil && user.ID > 0 {
 		return user.ID, false
 	}
 	created, err := seerr.CreateUser(ctx, client, email, userPermissions(conn, sends4K))
 	if err != nil {
 		log.Printf("seerr: user create failed for %q: %s", email, safeerr.Describe("Seerr", err))
+		return 0, true
+	}
+	if created == nil || created.ID <= 0 {
+		// Seerr answered without a user id: nothing to attribute to.
+		log.Printf("seerr: user create for %q returned no user id", email)
 		return 0, true
 	}
 	return created.ID, false

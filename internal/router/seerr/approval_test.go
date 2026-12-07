@@ -210,3 +210,39 @@ func TestSeerrErrorTextIsNotPassedOn(t *testing.T) {
 		t.Fatalf("message = %q", m)
 	}
 }
+
+// Seerr creates the user but answers without an id: nothing to attribute
+// the request to, so approval in Seerr fails rather than sending it as admin.
+func TestCreatedUserWithoutIDIsAMappingFailure(t *testing.T) {
+	created := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/user" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"results":[]}`))
+		case r.URL.Path == "/api/v1/user" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/v1/request":
+			created++
+			w.WriteHeader(http.StatusCreated)
+		}
+	}))
+	defer srv.Close()
+	for _, cfg := range []map[string]any{
+		{"requester_mode": "mapped", "approval_mode": "seerr"},
+		{"requester_mode": "mapped", "require_mapped_user": true},
+	} {
+		c, _ := structpb.NewStruct(cfg)
+		resp, err := (&Server{}).Fulfill(context.Background(), &pluginv1.FulfillRequest{
+			Request:     &pluginv1.RequestDescriptor{MediaType: "movie", ExternalIds: map[string]string{"tmdb": "42"}, RequesterEmail: "bob@example.com"},
+			Qualities:   []*pluginv1.RequestedQuality{{Id: "1080p"}},
+			Connections: []*pluginv1.RouterConnection{{Id: "c1", BaseUrl: srv.URL, ApiKey: "k", Config: c}},
+		})
+		if err != nil || len(resp.GetTargets()) != 1 || resp.Targets[0].Status != "failed" {
+			t.Fatalf("%v: resp = %+v err = %v", cfg, resp, err)
+		}
+	}
+	if created != 0 {
+		t.Fatalf("requests created = %d, want none", created)
+	}
+}

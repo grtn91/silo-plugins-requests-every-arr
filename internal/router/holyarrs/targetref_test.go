@@ -1,6 +1,7 @@
 package holyarrsrouter
 
 import (
+	"math"
 	"testing"
 
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/holyarrs"
@@ -13,8 +14,10 @@ func TestTargetRefRoundTrip(t *testing.T) {
 		want    string
 	}{
 		{7, nil, "7"},
-		{7, &pendingApproval{}, "7~a0.0.h"},
-		{123, &pendingApproval{Body: holyarrs.ApproveBody{PickRulesID: 5, LibraryFolderID: 11}, FourK: true}, "123~a5.11.k"},
+		{7, &pendingApproval{Line: "standard"}, "7~a0.0.h.standard"},
+		{123, &pendingApproval{Body: holyarrs.ApproveBody{PickRulesID: 5, LibraryFolderID: 11}, Line: "own-hdr"}, "123~a5.11.h.own-hdr"},
+		{9, &pendingApproval{FourK: true, Line: "own-uhd"}, "9~a0.0.k.own-uhd"},
+		{math.MaxInt64, &pendingApproval{FourK: true, Line: "4k"}, "9223372036854775807~a0.0.k.4k"},
 	} {
 		s := formatTargetRef(tc.id, tc.pending)
 		if s != tc.want {
@@ -30,7 +33,9 @@ func TestTargetRefRoundTrip(t *testing.T) {
 
 func TestTargetRefRejectsMalformed(t *testing.T) {
 	for _, s := range []string{"", "0", "-3", "abc", "7~", "7~a", "7~a1.2", "7~a1.2.x", "7~a-1.2.h", "7~a1.2.h~a3.4.k",
-		" 7", "7 ", "7~a1.2.h ", "07", "99999999999999999999", "7~b1.2.h"} {
+		" 7", "7 ", "7~a1.2.h.standard ", "07", "99999999999999999999", "9223372036854775808", "7~b1.2.h.standard",
+		// no line, a bad line, leading zeros, and options on a 4K marker
+		"7~a1.2.h.", "7~a1.2.h.Own-X", "7~a1.2.h.own-", "7~a01.2.h.standard", "7~a1.2.k.4k", "7~a0.3.k.4k"} {
 		if ref, ok := parseTargetRef(s); ok {
 			t.Errorf("parse(%q) = %+v, want rejected", s, ref)
 		}
