@@ -159,3 +159,51 @@ func TestFulfillAnimeOverrideWinsOverPick(t *testing.T) {
 		t.Fatalf("target = %+v body = %v, want the anime folder", tgt, added())
 	}
 }
+
+func TestValidateSiblingsOfTheOtherKindNeverConflict(t *testing.T) {
+	conn := &pluginv1.RouterConnection{Id: "r1", Config: mustStruct(t, map[string]any{"service_kind": "radarr", "is_default": true})}
+	sonarrSib := &pluginv1.RouterConnection{Id: "s1", Config: mustStruct(t, map[string]any{"service_kind": "sonarr", "is_default": true})}
+	noKindSib := &pluginv1.RouterConnection{Id: "x1", Config: mustStruct(t, map[string]any{"is_default": true})}
+	resp, err := NewRadarr().Validate(context.Background(), &pluginv1.ValidateRequest{Connection: conn, Siblings: []*pluginv1.RouterConnection{sonarrSib, noKindSib}})
+	if err != nil || resp.FieldErrors["is_default"] != "" {
+		t.Fatalf("resp = %+v err = %v", resp, err)
+	}
+	radarrSib := &pluginv1.RouterConnection{Id: "r2", Config: mustStruct(t, map[string]any{"service_kind": "radarr", "is_default": true})}
+	resp, _ = NewRadarr().Validate(context.Background(), &pluginv1.ValidateRequest{Connection: conn, Siblings: []*pluginv1.RouterConnection{radarrSib}})
+	if resp.FieldErrors["is_default"] == "" {
+		t.Fatalf("a second Radarr HD default must conflict: %+v", resp)
+	}
+}
+
+func TestValidateRejectsAConflictingSavedKind(t *testing.T) {
+	conn := &pluginv1.RouterConnection{Id: "r1", Config: mustStruct(t, map[string]any{"service_kind": "sonarr"})}
+	resp, err := NewRadarr().Validate(context.Background(), &pluginv1.ValidateRequest{Connection: conn})
+	if err != nil || resp.FieldErrors["service_kind"] == "" {
+		t.Fatalf("resp = %+v err = %v", resp, err)
+	}
+}
+
+func mustStruct(t *testing.T, m map[string]any) *structpb.Struct {
+	t.Helper()
+	s, err := structpb.NewStruct(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A backend error body that echoes the key never reaches the target message.
+func TestFulfillErrorTextIsNotPassedOn(t *testing.T) {
+	const echoed = "0123456789abcdef0123456789abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"invalid request, apikey=` + echoed + `"}`))
+	}))
+	t.Cleanup(srv.Close)
+	tgt := fulfillMovie(t, srv, map[string]any{"quality_profile_id": "1", "root_folder": "/movies"}, false)
+	if tgt.GetStatus() != "failed" || strings.Contains(tgt.GetMessage(), echoed) || strings.Contains(tgt.GetMessage(), "invalid request") ||
+		!strings.Contains(tgt.GetMessage(), "HTTP 400") {
+		t.Fatalf("target = %+v", tgt)
+	}
+}

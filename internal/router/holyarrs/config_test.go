@@ -30,7 +30,7 @@ func TestConnectionDefaults(t *testing.T) {
 }
 
 func TestConnectionParsesEveryField(t *testing.T) {
-	c := parse(t, map[string]any{"supports_4k": true, "auto_approve": "false", "hd_quality": " own-hd ", "fourk_quality": "own-uhd"})
+	c := parse(t, map[string]any{"supports_4k": true, "approval_mode": "holyarrs", "hd_quality": " own-hd ", "fourk_quality": "own-uhd"})
 	if !c.Supports4K || c.AutoApprove || c.QualityFor(false) != "own-hd" || c.QualityFor(true) != "own-uhd" || len(c.FieldErrors()) != 0 {
 		t.Fatalf("parsed = %+v errs %v", c, c.FieldErrors())
 	}
@@ -39,7 +39,7 @@ func TestConnectionParsesEveryField(t *testing.T) {
 func TestConnectionFieldErrors(t *testing.T) {
 	cases := map[string]map[string]any{
 		"supports_4k":   {"supports_4k": 3.0},
-		"auto_approve":  {"auto_approve": "sometimes"},
+		"approval_mode": {"approval_mode": "sometimes"},
 		"hd_quality":    {"hd_quality": "own-UPPER"},
 		"fourk_quality": {"fourk_quality": "own-" + "abcdefghijklmnopqrstu"}, // 21 chars
 	}

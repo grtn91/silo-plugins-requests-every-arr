@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safeerr"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"log"
 	"maps"
 	"net/http"
@@ -66,8 +68,9 @@ func userPermissions(conn Connection, sends4K bool) int {
 // resolveRequesterUserID returns the Seerr user id to attribute the request to.
 // mapFailed is true only in mapped mode when no user could be resolved/created
 // (missing email or a lookup/create error); the caller decides whether that means
-// admin fallback (userID 0) or a hard request failure. Resolved once per request
-// against the first connection's Seerr.
+// admin fallback (userID 0) or a hard request failure. Resolved per
+// connection, against that connection's Seerr and with its permissions: user
+// ids are local to one Seerr.
 func resolveRequesterUserID(ctx context.Context, client *httpclient.Client, conn Connection, email string, sends4K bool) (userID int, mapFailed bool) {
 	if !conn.Mapped {
 		return 0, false
@@ -77,7 +80,7 @@ func resolveRequesterUserID(ctx context.Context, client *httpclient.Client, conn
 	}
 	user, err := seerr.FindUserByEmail(ctx, client, email)
 	if err != nil {
-		log.Printf("seerr: user lookup failed for %q: %v", email, err)
+		log.Printf("seerr: user lookup failed for %q: %s", email, safeerr.Describe("Seerr", err))
 		return 0, true
 	}
 	if user != nil {
@@ -85,7 +88,7 @@ func resolveRequesterUserID(ctx context.Context, client *httpclient.Client, conn
 	}
 	created, err := seerr.CreateUser(ctx, client, email, userPermissions(conn, sends4K))
 	if err != nil {
-		log.Printf("seerr: user create failed for %q: %v", email, err)
+		log.Printf("seerr: user create failed for %q: %s", email, safeerr.Describe("Seerr", err))
 		return 0, true
 	}
 	return created.ID, false
@@ -119,23 +122,27 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 		wants4K = wants4K || q.GetIs4K()
 	}
 
-	first := connectionFromRouter(req.GetConnections()[0])
-	userID, mapFailed := resolveRequesterUserID(ctx, httpclient.New(first.BaseURL, first.APIKey, nil), first, d.GetRequesterEmail(), wants4K && first.Supports4K)
-	if mapFailed && (first.RequireMappedUser || first.ApprovalInSeerr) {
-		// With approval in Seerr, falling back to the API key's admin would
-		// approve the request without Seerr's admins.
-		return &pluginv1.FulfillResponse{Message: fmt.Sprintf("could not map requester %q to a Seerr user", d.GetRequesterEmail())}, nil
-	}
-
 	var targets []*pluginv1.FulfillmentTarget
 	for _, c := range req.GetConnections() {
 		conn := connectionFromRouter(c)
-		client := httpclient.New(conn.BaseURL, conn.APIKey, nil)
+		client := safehttp.New(conn.BaseURL, conn.APIKey)
 		lister := newServerLister(client)
 		if errs := conn.FieldErrors(); len(errs) > 0 {
 			for _, q := range req.GetQualities() {
 				targets = append(targets, &pluginv1.FulfillmentTarget{
 					Quality: q.GetId(), ConnectionId: conn.ID, Status: "failed", Message: joinFieldErrors(errs),
+				})
+			}
+			continue
+		}
+		userID, mapFailed := resolveRequesterUserID(ctx, client, conn, d.GetRequesterEmail(), wants4K && conn.Supports4K)
+		// With approval in Seerr, falling back to the API key's admin would
+		// approve the request without Seerr's admins: a user is required.
+		if (mapFailed && conn.RequireMappedUser) || (conn.ApprovalInSeerr && userID <= 0) {
+			for _, q := range req.GetQualities() {
+				targets = append(targets, &pluginv1.FulfillmentTarget{
+					Quality: q.GetId(), ConnectionId: conn.ID, Status: "failed",
+					Message: "could not map the requester to a Seerr user on this connection",
 				})
 			}
 			continue
@@ -208,7 +215,7 @@ func (s *Server) fulfillOne(ctx context.Context, client *httpclient.Client, medi
 		recoverExisting(ctx, client, t, mediaType, tmdbID, is4k, true, dest.ServerID)
 	default:
 		t.Status = "failed"
-		t.Message = err.Error()
+		t.Message = safeerr.Describe("Seerr", err)
 	}
 	return t
 }
@@ -272,7 +279,7 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 	byID := make(map[string]*httpclient.Client, len(req.GetConnections()))
 	for _, c := range req.GetConnections() {
 		conn := connectionFromRouter(c)
-		byID[conn.ID] = httpclient.New(conn.BaseURL, conn.APIKey, nil)
+		byID[conn.ID] = safehttp.New(conn.BaseURL, conn.APIKey)
 	}
 
 	var statuses []*pluginv1.TargetStatus
@@ -347,9 +354,9 @@ func (s *Server) TestConnection(ctx context.Context, req *pluginv1.TestConnectio
 	if errs := conn.FieldErrors(); len(errs) > 0 {
 		return &pluginv1.TestConnectionResponse{Ok: false, Message: joinFieldErrors(errs)}, nil
 	}
-	client := httpclient.New(conn.BaseURL, conn.APIKey, nil)
+	client := safehttp.New(conn.BaseURL, conn.APIKey)
 	if err := seerr.Me(ctx, client); err != nil {
-		return &pluginv1.TestConnectionResponse{Ok: false, Message: err.Error()}, nil
+		return &pluginv1.TestConnectionResponse{Ok: false, Message: safeerr.Describe("Seerr", err)}, nil
 	}
 	_, invalid, unreachable := configuredDestinationErrors(ctx, newServerLister(client), conn, true)
 	if len(invalid) > 0 {
@@ -375,7 +382,7 @@ func (s *Server) ListConfigOptions(ctx context.Context, req *pluginv1.ListConfig
 	if strings.TrimSpace(conn.BaseURL) == "" {
 		return &pluginv1.ListConfigOptionsResponse{}, nil
 	}
-	client := httpclient.New(conn.BaseURL, conn.APIKey, nil)
+	client := safehttp.New(conn.BaseURL, conn.APIKey)
 	ctx, cancel := serverLookupContext(ctx)
 	defer cancel()
 	return &pluginv1.ListConfigOptionsResponse{OptionsByField: destinationOptions(ctx, newServerLister(client), conn)}, nil
@@ -392,7 +399,7 @@ func (s *Server) Validate(ctx context.Context, req *pluginv1.ValidateRequest) (*
 	checkSeerr := strings.TrimSpace(conn.BaseURL) != ""
 	var lister *serverLister
 	if checkSeerr {
-		lister = newServerLister(httpclient.New(conn.BaseURL, conn.APIKey, nil))
+		lister = newServerLister(safehttp.New(conn.BaseURL, conn.APIKey))
 	}
 	fieldErrs, _, _ := configuredDestinationErrors(ctx, lister, conn, checkSeerr)
 	for k, v := range conn.FieldErrors() {

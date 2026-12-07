@@ -3,9 +3,9 @@ package arrrouter
 import (
 	"context"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
-	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/httpclient"
 
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/arr"
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/chooser"
@@ -40,7 +40,7 @@ func checkPicks(ctx context.Context, pt arr.PlannedTarget, in arr.Instance) erro
 	if !profilePicked && !folderPicked {
 		return nil
 	}
-	client := httpclient.New(in.BaseURL, in.APIKeyRef, nil)
+	client := safehttp.New(in.BaseURL, in.APIKeyRef)
 	if profilePicked {
 		profiles, err := arr.ListQualityProfiles(ctx, client)
 		if err != nil {

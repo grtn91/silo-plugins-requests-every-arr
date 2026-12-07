@@ -20,11 +20,10 @@ func TestApprovalModeParsing(t *testing.T) {
 		{nil, true, false},
 		{map[string]any{"approval_mode": "silo"}, true, false},
 		{map[string]any{"approval_mode": "HolyArrs"}, false, false},
-		// approval_mode wins over the older switch.
+		// The older auto_approve switch is not read: approval_mode is the only input.
 		{map[string]any{"approval_mode": "silo", "auto_approve": false}, true, false},
-		// Without approval_mode the older switch still counts.
-		{map[string]any{"auto_approve": false}, false, false},
-		{map[string]any{"approval_mode": "", "auto_approve": false}, false, false},
+		{map[string]any{"auto_approve": false}, true, false},
+		{map[string]any{"approval_mode": "", "auto_approve": false}, true, false},
 		{map[string]any{"approval_mode": "nobody"}, true, true},
 	} {
 		c := parse(t, tc.cfg)

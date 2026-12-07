@@ -83,7 +83,8 @@ func TestGetMeInvalidKeyAndUnreachable(t *testing.T) {
 	}))
 	defer srv.Close()
 	_, err := New(srv.URL, "wrong").GetMe(context.Background())
-	if StatusCode(err) != 401 || !strings.Contains(Describe(err), "that API key is not valid") {
+	// HolyArrs' own text is not passed on; the status says what happened.
+	if StatusCode(err) != 401 || Describe(err) != "HolyArrs rejected the API key (HTTP 401)" || strings.Contains(Describe(err), "not valid") {
 		t.Fatalf("err=%v describe=%q", err, Describe(err))
 	}
 

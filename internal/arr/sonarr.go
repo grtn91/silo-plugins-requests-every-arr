@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"net/http"
 	"net/url"
 	"slices"
@@ -99,8 +100,16 @@ func NewSonarrClient(httpClient *http.Client) *SonarrClient {
 	return &SonarrClient{httpClient: httpClient}
 }
 
+// http returns the injected client, or the shared same-origin-only client.
+func (c *SonarrClient) http() *http.Client {
+	if c.httpClient != nil {
+		return c.httpClient
+	}
+	return safehttp.Client
+}
+
 func (c *SonarrClient) ListSeriesIntegrationOptions(ctx context.Context, integration Instance) (*IntegrationOptions, error) {
-	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.httpClient)
+	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.http())
 	rootFolders, err := ListRootFolders(ctx, client)
 	if err != nil {
 		return nil, err
@@ -148,7 +157,7 @@ func (c *SonarrClient) SubmitSeries(ctx context.Context, req Request, integratio
 		return FulfillmentResult{}, fmt.Errorf("sonarr: tvdb_id is required")
 	}
 
-	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.httpClient)
+	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.http())
 	existing, found, err := c.findSeriesByTVDBID(ctx, client, *req.TVDBID)
 	if err != nil {
 		return FulfillmentResult{}, err
@@ -424,7 +433,7 @@ func (c *SonarrClient) findSeriesByTVDBID(ctx context.Context, client *httpclien
 }
 
 func (c *SonarrClient) CheckSeriesStatus(ctx context.Context, req Request, integration Instance) (FulfillmentStatus, error) {
-	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.httpClient)
+	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.http())
 	seriesID, _ := strconv.Atoi(req.ExternalID)
 	if seriesID <= 0 {
 		return FulfillmentStatus{

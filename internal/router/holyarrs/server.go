@@ -7,11 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safeerr"
 	"maps"
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -122,15 +122,61 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 	if len(jobs) == 0 {
 		return &pluginv1.FulfillResponse{Message: "no HolyArrs connection handles the requested qualities"}, nil
 	}
+	// With approval in HolyArrs, an account that HolyArrs auto-approves would
+	// skip the review the admin chose: check it once per connection, fresh,
+	// before any ask is made. The check is shared by the HD and 4K targets.
+	refused := map[string]string{}
+	for _, j := range jobs {
+		if j.conn.AutoApprove {
+			continue
+		}
+		if _, done := refused[j.conn.ID]; done {
+			continue
+		}
+		refused[j.conn.ID] = reviewProblem(ctx, j.conn)
+	}
 	targets := make([]*pluginv1.FulfillmentTarget, len(jobs))
 	var wg sync.WaitGroup
 	for i, j := range jobs {
+		if msg := refused[j.conn.ID]; msg != "" {
+			targets[i] = &pluginv1.FulfillmentTarget{Quality: j.q.GetId(), ConnectionId: j.conn.ID, Status: holyarrs.SiloFailed, Message: msg}
+			continue
+		}
 		wg.Go(func() {
 			targets[i] = fulfillOne(ctx, j.conn, j.q, t)
 		})
 	}
 	wg.Wait()
 	return &pluginv1.FulfillResponse{Targets: targets}, nil
+}
+
+// reviewProblem says why a connection set to approval in HolyArrs cannot
+// keep that promise, or "" when it can. It fails closed: an account that
+// cannot be read is refused too. The owner is refused because HolyArrs'
+// owner auto-approval is a setting this key may not read. A permission
+// change between this check and the ask is left to HolyArrs.
+func reviewProblem(ctx context.Context, conn Connection) string {
+	if err := checkBaseURL(conn.BaseURL); err != nil {
+		return err.Error()
+	}
+	mctx, cancel := withBudget(ctx, maxRead, 0.25)
+	me, err := holyarrs.New(conn.BaseURL, conn.APIKey).GetMe(mctx)
+	cancel()
+	if err != nil {
+		return "approval is set to HolyArrs, but the HolyArrs account could not be checked: " + holyarrs.Describe(err)
+	}
+	return reviewAccountProblem(me)
+}
+
+// reviewAccountProblem checks an account for approval in HolyArrs.
+func reviewAccountProblem(me *holyarrs.Me) string {
+	switch {
+	case me.Role == "owner":
+		return "approval is set to HolyArrs, but the API key belongs to HolyArrs' owner, whose requests HolyArrs can approve on its own; use a dedicated account"
+	case me.Has(holyarrs.PermAutoApprove):
+		return fmt.Sprintf("approval is set to HolyArrs, but the HolyArrs account %q has the auto_approve permission, so HolyArrs would approve its requests without an admin; remove that permission or set approval to Silo", me.Name)
+	}
+	return ""
 }
 
 // fulfillOne submits one (connection, quality) target.
@@ -226,22 +272,31 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		}
 	}
 
-	body := conn.ApproveFor(ask)
+	// Silo approved this request, so with approval in Silo the plugin
+	// approves a waiting ask for the title, whether it made the ask or joined
+	// one. Approval happens here, with the config Silo resolved for this
+	// request (route overrides and request picks included). Anything left to
+	// retry is recorded in the external id (see targetref.go).
+	body := conn.ApproveFor(ask, q.GetIs4K())
+	var pending *pendingApproval
 	if ask.State == holyarrs.StateAsked && conn.AutoApprove {
 		var note string
 		ask, note = approve(ctx, client, ask, body)
 		if note != "" {
 			notes = append(notes, note)
 		}
-	} else if !body.Empty() && ask.State != holyarrs.StateAsked && ask.State != holyarrs.StateTurnedDown {
+		if !settled(ask) {
+			pending = &pendingApproval{Body: body, FourK: q.GetIs4K()}
+		}
+	} else if conn.AutoApprove && !body.Empty() && ask.State != holyarrs.StateAsked && ask.State != holyarrs.StateTurnedDown {
 		// Said, not hidden: the request runs on the settings it was approved with.
 		notes = append(notes, choicesNotApplied(body))
 	}
 	mapped := holyarrs.MapStatus(ask)
-	target.ExternalId = strconv.FormatInt(ask.ID, 10)
+	target.ExternalId = formatTargetRef(ask.ID, pending)
 	target.Status = mapped.Status
 	target.ExternalStatus = mapped.External
-	target.Message = joinMessages(append(notes, mapped.Message)...)
+	target.Message = safeerr.Scrub(joinMessages(append(notes, mapped.Message)...), conn.APIKey)
 	target.Wording = wording(mapped)
 	return target
 }
@@ -323,11 +378,14 @@ func choicesNotApplied(body holyarrs.ApproveBody) string {
 	return fmt.Sprintf("%s not applied: HolyArrs had already approved this request (auto-approval or an existing request), so it uses the settings it was approved with", strings.Join(what, " and "))
 }
 
-// CheckStatus reads each target's ask and maps its state back. A waiting ask
-// is approved when the connection auto-approves, so an approval that failed
-// at Fulfill (HolyArrs says to approve again when its metadata server was
-// slow) heals without an admin. Targets whose connection is missing, or
-// whose read fails transiently, are left out so their last status stands.
+// CheckStatus reads each target's ask and maps its state back. It approves
+// only asks whose external id says Fulfill's approval is still owed (see
+// targetref.go), with the recorded body, so an approval that failed at
+// Fulfill (HolyArrs says to approve again when its metadata server was slow)
+// heals without an admin. It never decides approval from the config it is
+// handed: Silo polls with the saved config, without route overrides or
+// request picks. Targets whose connection is missing, whose id is malformed,
+// or whose read fails transiently are left out so their last status stands.
 func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusRequest) (*pluginv1.CheckStatusResponse, error) {
 	type connState struct {
 		conn        Connection
@@ -357,10 +415,16 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 	}
 
 	type pending struct {
-		cs   *connState
-		ask  *holyarrs.Ask
-		slot int
+		cs    *connState
+		ask   *holyarrs.Ask
+		owed  *pendingApproval
+		slot  int
+		refID string
 	}
+	// The title the targets are for: a marked ask is approved only while it
+	// is still the ask for this title and tier, since an admin can point a
+	// saved connection at another HolyArrs.
+	t, titleErr := titleOf(req.GetRequest())
 	var statuses []*pluginv1.TargetStatus
 	var waiting []pending
 	for _, ref := range req.GetTargets() {
@@ -368,10 +432,11 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		if !ok || cs.unreachable {
 			continue
 		}
-		id, err := strconv.ParseInt(ref.GetExternalId(), 10, 64)
-		if err != nil || id <= 0 {
-			continue // no ask tracks it; Silo's presence check completes it
+		tref, ok := parseTargetRef(ref.GetExternalId())
+		if !ok {
+			continue // no ask tracks it (Silo's presence check completes it), or the id is not ours
 		}
+		id := tref.AskID
 		rctx, cancel := withBudget(ctx, maxRead, 0.5)
 		ask, err := cs.client.GetAsk(rctx, id)
 		cancel()
@@ -393,9 +458,14 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		if ask.ID != id {
 			continue
 		}
-		statuses = append(statuses, statusOf(ref, ask, nil))
-		if ask.State == holyarrs.StateAsked && cs.conn.AutoApprove {
-			waiting = append(waiting, pending{cs, ask, len(statuses) - 1})
+		statuses = append(statuses, statusOf(ref, ask, nil, cs.conn.APIKey))
+		if tref.Pending != nil && ask.State == holyarrs.StateAsked {
+			if titleErr == nil && stillFor(ask, t, tref.Pending.FourK) {
+				waiting = append(waiting, pending{cs, ask, tref.Pending, len(statuses) - 1, ref.GetExternalId()})
+			} else {
+				statuses[len(statuses)-1].Message = joinMessages(statuses[len(statuses)-1].GetMessage(),
+					"not approved: the HolyArrs request no longer matches this title and quality")
+			}
 		}
 	}
 	// Approvals go last and only while time is left, so a slow HolyArrs
@@ -404,27 +474,41 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		if budget(ctx, time.Hour, 1) < 15*time.Second {
 			break
 		}
-		ask, note := approve(ctx, p.cs.client, p.ask, p.cs.conn.ApproveFor(p.ask))
+		ask, note := approve(ctx, p.cs.client, p.ask, p.owed.Body)
 		ref := &pluginv1.TargetRef{Quality: statuses[p.slot].GetQuality(), ConnectionId: statuses[p.slot].GetConnectionId()}
 		var notes []string
 		if note != "" {
 			notes = append(notes, note)
 		}
-		statuses[p.slot] = statusOf(ref, ask, notes)
+		statuses[p.slot] = statusOf(ref, ask, notes, p.cs.conn.APIKey)
 	}
 	return &pluginv1.CheckStatusResponse{Statuses: statuses}, nil
 }
 
-func statusOf(ref *pluginv1.TargetRef, ask *holyarrs.Ask, notes []string) *pluginv1.TargetStatus {
+// statusOf maps an ask to a target status. HolyArrs' notices and problems
+// are passed on, scrubbed of anything credential-like and of the key.
+func statusOf(ref *pluginv1.TargetRef, ask *holyarrs.Ask, notes []string, apiKey string) *pluginv1.TargetStatus {
 	mapped := holyarrs.MapStatus(ask)
 	return &pluginv1.TargetStatus{
 		Quality:        ref.GetQuality(),
 		ConnectionId:   ref.GetConnectionId(),
 		Status:         mapped.Status,
 		ExternalStatus: mapped.External,
-		Message:        joinMessages(append(notes, mapped.Message)...),
+		Message:        safeerr.Scrub(joinMessages(append(notes, mapped.Message)...), apiKey),
 		Wording:        wording(mapped),
 	}
+}
+
+// stillFor reports whether ask is still the ask a marked target was made
+// for: same kind and title, and the same copy (4K or not).
+func stillFor(ask *holyarrs.Ask, t title, fourK bool) bool {
+	if ask.Kind != t.match.Kind || !t.match.Identifies(*ask) {
+		return false
+	}
+	// An HD target never matches a 4K ask. A 4K target's ask is a 4K ask, or
+	// one in an own line the connection keeps as its 4K copy, which HolyArrs
+	// does not flag as 4K.
+	return fourK || !ask.FourK
 }
 
 // wording converts a mapped status's wording. Silo accepts wording only on
@@ -458,6 +542,11 @@ func (s *Server) TestConnection(ctx context.Context, req *pluginv1.TestConnectio
 	}
 	if msg := permissionProblems(me, conn); msg != "" {
 		return failed(msg)
+	}
+	if !conn.AutoApprove {
+		if msg := reviewAccountProblem(me); msg != "" {
+			return failed(msg)
+		}
 	}
 	limit, err := client.GetLimit(ctx)
 	if err != nil {

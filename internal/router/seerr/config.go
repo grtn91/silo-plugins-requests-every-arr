@@ -164,7 +164,7 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 			conn.Mapped = v == "mapped"
 		}
 		conn.RequireMappedUser, _ = m["require_mapped_user"].(bool)
-		conn.ApprovalInSeerr = approvalInSeerr(m, conn.Mapped, conn.fieldErrs)
+		conn.ApprovalInSeerr = approvalInSeerr(m, conn.fieldErrs)
 		conn.AutoApprove = !conn.ApprovalInSeerr
 		conn.Supports4K, _ = m[keySupports4K].(bool)
 		for _, f := range chooserFields {
@@ -183,9 +183,10 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 	return conn
 }
 
-// approvalInSeerr reads approval_mode. Without it, the older auto_approve
-// switch decides: off in mapped mode meant Seerr's admins approve.
-func approvalInSeerr(m map[string]any, mapped bool, errs map[string]string) bool {
+// approvalInSeerr reads approval_mode. Absent or empty means Silo, the
+// form's default. The older auto_approve switch is not read: approval_mode is
+// the only input.
+func approvalInSeerr(m map[string]any, errs map[string]string) bool {
 	switch v := m[keyApprovalMode].(type) {
 	case string:
 		switch strings.ToLower(strings.TrimSpace(v)) {
@@ -203,8 +204,7 @@ func approvalInSeerr(m map[string]any, mapped bool, errs map[string]string) bool
 		errs[keyApprovalMode] = fmt.Sprintf("%s must be %q or %q", keyApprovalMode, approvalSilo, approvalSeerr)
 		return false
 	}
-	auto, ok := m["auto_approve"].(bool)
-	return mapped && ok && !auto
+	return false
 }
 
 // FieldErrors checks the approval settings on their own: a known approval

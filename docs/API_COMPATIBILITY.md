@@ -59,7 +59,15 @@ Unchanged from silo-plugins-requests-seerr `b03bceb`: `GET /api/v1/auth/me`,
 `/{movie|tv}/{tmdb}`. `approval_mode: seerr` creates mapped users with
 REQUEST (and REQUEST_4K) only, so requests stay pending (`status: 1`) until a
 Seerr admin approves them; the plugin reports them queued with the wording
-"Awaiting approval".
+"Awaiting approval". Seerr user ids are local to one Seerr, so the requester
+is looked up (or created) on each connection's own Seerr.
+
+Error text: HTTP errors from Seerr, Radarr, Sonarr and HolyArrs reach Silo
+(and logs) as the status code with a locally written explanation; backend
+response bodies are never passed on. HolyArrs' `notice` and `problem` texts,
+which the plugin passes on on purpose, are scrubbed of credential-like
+strings and of the connection's key. HTTP clients refuse redirects to another
+scheme, host or port, so the API key is never sent to another origin.
 
 ## HolyArrs (`holyarrs`)
 
@@ -146,10 +154,11 @@ Look-only folders take no new titles and are not offered. `storage_group`
 
 Body `{}`, or `{"pick_rules_id": n, "library_folder_id": n}` with what the
 connection (or the requester or approver, through Silo request options)
-picked. `library_folder_id` 0 is left out, so HolyArrs uses its request
-settings, or its storage groups when they are on. A 4K ask goes to HolyArrs'
-4K folder when one is set, and only otherwise to the chosen folder
-(`fourKPlace`). With storage groups on, a `manual` group answers 409 with
+picked, for HD asks only. `library_folder_id` 0 is left out, so HolyArrs
+uses its request settings, or its storage groups when they are on. HolyArrs
+puts a 4K ask in a supplied folder ahead of its 4K folder (`fourKPlace`), so
+4K asks, and asks in the line the connection uses for 4K, are approved with
+an empty body. With storage groups on, a `manual` group answers 409 with
 `{"error", "storage_group", "choices"}` when nobody picked a folder; the
 plugin keeps the target queued and says who can pick one. HolyArrs applies `pick_rules_id` to main-copy asks only
 (`askedRules`: "on a main copy the approver's own Pick rules win");
@@ -162,7 +171,23 @@ someone else. 503 `ErrNotAddedSlow`: the metadata server was slow; the ask is
 back to `asked` and should be approved again. The approval may turn the ask
 down instead when the title streams on the owner's services (`notice` in the
 answer). Adding the title continues server-side after the caller disconnects
-(`context.WithoutCancel`), for up to two minutes.
+(`context.WithoutCancel`), for up to two minutes. HolyArrs writes `approved`
+first and puts the ask back to `asked` when adding fails, so an approved ask
+that is still `adding` is not taken as settled.
+
+Retries: Silo's status poll sends the connection's saved config, without
+route overrides or request picks (`silo-server/internal/requests/service.go`,
+CheckStatus `Config: in.PluginConfig`). Fulfill therefore records an approval
+it could not settle in the target's external id,
+`<ask id>~a<pick rules id>.<library folder id>.<h|k>`; a plain `<ask id>` is
+only read. CheckStatus approves a marked ask with exactly the recorded body,
+after checking kind, title and tier, and drops any id that matches neither
+form. The marker is never sent to HolyArrs.
+
+Race: `decideAsk` approves `turned_down` asks too and the approve call has no
+expected-state precondition, so an approval sent while an admin turns the ask
+down can overrule the turn-down. Fixing that needs an upstream option (see
+below).
 
 ## Silo SDK / host
 
@@ -197,3 +222,18 @@ None are required for the MVP. Two would enable later phases:
    items, versions and seasons the response may not expose. A per-ask
    download summary (bytes total/left, ETA) on the ask view would make this
    exact. Needs investigation before any issue.
+3. **Approve only a waiting ask (HolyArrs).** An optional precondition on
+   `POST /api/v1/asks/{id}/approve`, such as `{"expect_state": "asked"}`
+   answering 409 otherwise, would close the approve/turn-down race above.
+   Draft issue text is below; it has not been filed.
+
+> **Approve: optional expected-state precondition**
+>
+> `POST /api/v1/asks/{id}/approve` approves asks in `asked` and in
+> `turned_down` (`approve.go` `decideAsk`). An integration that approves on
+> another system's behalf (Silo approves, then the plugin approves the ask)
+> reads the ask, sees `asked`, and approves. If an admin turns the ask down
+> between the read and the approve, the approve overrules that decision.
+> Proposal: accept an optional `expect_state` in the body; when present and
+> the ask's state differs, answer 409 `ErrNotOpen` without changing the ask.
+> Existing callers send no field and keep today's behaviour.

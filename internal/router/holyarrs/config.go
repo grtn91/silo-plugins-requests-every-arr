@@ -21,9 +21,6 @@ const (
 	// keyApprovalMode says who approves: Silo (the plugin approves the
 	// HolyArrs ask once Silo approved the request) or HolyArrs' own admins.
 	keyApprovalMode = "approval_mode"
-	// keyAutoApprove is the switch approval_mode replaced; a config without
-	// approval_mode still honours it (true: silo, false: holyarrs).
-	keyAutoApprove  = "auto_approve"
 	keyHDQuality    = "hd_quality"
 	keyFourKQuality = "fourk_quality"
 	// Pick rules for HD (main-copy) asks, per ask kind. HolyArrs ignores a
@@ -96,7 +93,7 @@ type Connection struct {
 }
 
 // connectionFromRouter parses a host-supplied RouterConnection. Absent fields
-// take the manifest defaults (auto_approve on, standard and 4k lines), so a
+// take the manifest defaults (approval in Silo, standard and 4k lines), so a
 // connection saved before a field existed behaves as the form shows it.
 func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 	conn := Connection{
@@ -138,20 +135,19 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 	return conn
 }
 
-// approvalField reads approval_mode, falling back to the older auto_approve
-// switch when approval_mode is absent. It reports whether Silo approves.
+// approvalField reads approval_mode and reports whether Silo approves.
+// Absent or empty means Silo, the form's default. The older auto_approve
+// switch is not read: approval_mode is the only input.
 func approvalField(m map[string]any, errs map[string]string) bool {
 	switch v := m[keyApprovalMode].(type) {
 	case nil:
-		return boolField(m, keyAutoApprove, true, errs)
+		return true
 	case string:
 		switch strings.ToLower(strings.TrimSpace(v)) {
-		case approvalSilo:
+		case approvalSilo, "":
 			return true
 		case approvalHolyArrs:
 			return false
-		case "":
-			return boolField(m, keyAutoApprove, true, errs)
 		}
 	}
 	errs[keyApprovalMode] = fmt.Sprintf("%s must be %q or %q", keyApprovalMode, approvalSilo, approvalHolyArrs)
@@ -182,22 +178,32 @@ func idField(m map[string]any, key, what string, errs map[string]string) int64 {
 	return 0
 }
 
+// isHD reports whether an ask is for the main (HD) copy: not a 4K ask, not
+// in the connection's 4K line, and not made for Silo's 4K tier (tier4K), so a
+// custom line used for 4K never counts as HD.
+func (c Connection) isHD(a *holyarrs.Ask, tier4K bool) bool {
+	return !tier4K && !a.FourK && !(c.Supports4K && a.Quality == c.FourKQuality)
+}
+
 // PickRulesFor returns the Pick rules an ask is approved with: the
-// connection's choice for the ask's kind, for asks on the main copy only. 4K
-// asks, and asks in the connection's 4K line, keep HolyArrs' 4K rules.
-func (c Connection) PickRulesFor(a *holyarrs.Ask) int64 {
-	if a.FourK || (c.Supports4K && a.Quality == c.FourKQuality) {
+// connection's choice for the ask's kind, for HD asks only. 4K asks keep
+// HolyArrs' 4K rules.
+func (c Connection) PickRulesFor(a *holyarrs.Ask, tier4K bool) int64 {
+	if !c.isHD(a, tier4K) {
 		return 0
 	}
 	return c.PickRules[a.Kind]
 }
 
-// ApproveFor returns the body an ask is approved with: the Pick rules for
-// its kind (main copy only, see PickRulesFor) and the Library folder for its
-// kind. HolyArrs puts a 4K copy in its 4K folder when one is set, and only
-// otherwise in the chosen folder.
-func (c Connection) ApproveFor(a *holyarrs.Ask) holyarrs.ApproveBody {
-	return holyarrs.ApproveBody{PickRulesID: c.PickRulesFor(a), LibraryFolderID: c.LibraryFolders[a.Kind]}
+// ApproveFor returns the body an ask is approved with: the Pick rules and the
+// Library folder for its kind, for HD asks only. HolyArrs gives a folder sent
+// with the approval precedence over its own 4K folder, so a 4K ask gets none
+// and lands where HolyArrs' 4K settings say.
+func (c Connection) ApproveFor(a *holyarrs.Ask, tier4K bool) holyarrs.ApproveBody {
+	if !c.isHD(a, tier4K) {
+		return holyarrs.ApproveBody{}
+	}
+	return holyarrs.ApproveBody{PickRulesID: c.PickRules[a.Kind], LibraryFolderID: c.LibraryFolders[a.Kind]}
 }
 
 // boolField reads a switch. The admin form stores booleans; "true"/"false"

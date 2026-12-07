@@ -3,12 +3,13 @@ package arrrouter
 import (
 	"context"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safeerr"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"slices"
 	"strings"
 	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
-	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/httpclient"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -126,7 +127,7 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 		}
 		if err != nil {
 			t.Status = string(arr.StatusFailed)
-			t.Message = err.Error()
+			t.Message = safeerr.Describe(arr.KindLabel(resolved.Kind), err)
 		} else {
 			t.Status = string(arr.StatusQueued)
 			t.ExternalId = result.ExternalID
@@ -214,7 +215,7 @@ func progressToProto(p *arr.Progress) *pluginv1.DownloadProgress {
 const validateDetectTimeout = 10 * time.Second
 
 func detectService(ctx context.Context, in arr.Instance) (kind, label string, err error) {
-	return arr.DetectService(ctx, httpclient.New(in.BaseURL, in.APIKeyRef, nil))
+	return arr.DetectService(ctx, safehttp.New(in.BaseURL, in.APIKeyRef))
 }
 
 // ListConfigOptions returns the selectable root folders / quality profiles /
@@ -226,7 +227,7 @@ func (s *Server) ListConfigOptions(ctx context.Context, req *pluginv1.ListConfig
 	in := s.instance(req.GetConnection())
 	kind, label, err := detectService(ctx, in)
 	if err != nil {
-		return nil, err
+		return nil, optionsError(arr.KindLabel(s.kind), err)
 	}
 	if s.kind != "" && kind != s.kind {
 		return nil, status.Errorf(codes.InvalidArgument, "This server is %s; add it as a %s server instead.", arr.KindLabel(kind), arr.KindLabel(kind))
@@ -240,7 +241,7 @@ func (s *Server) ListConfigOptions(ctx context.Context, req *pluginv1.ListConfig
 		opts, err = arr.NewRadarrClient(nil).ListMovieIntegrationOptions(ctx, in)
 	}
 	if err != nil {
-		return nil, err
+		return nil, optionsError(arr.KindLabel(in.Kind), err)
 	}
 
 	rf := &pluginv1.ConfigOptionList{}
@@ -295,17 +296,27 @@ func (s *Server) TestConnection(ctx context.Context, req *pluginv1.TestConnectio
 		_, err = arr.NewRadarrClient(nil).ListMovieIntegrationOptions(ctx, in)
 	}
 	if err != nil {
-		return &pluginv1.TestConnectionResponse{Ok: false, Message: err.Error()}, nil
+		return &pluginv1.TestConnectionResponse{Ok: false, Message: safeerr.Describe(arr.KindLabel(in.Kind), err)}, nil
 	}
 	return &pluginv1.TestConnectionResponse{Ok: true, Message: "Connected to " + label}, nil
 }
 
-// statusMessage is a gRPC status's message, or the error text.
+// statusMessage is a gRPC status's message (the plugin's own), or a safe
+// description of a backend error.
 func statusMessage(err error) string {
 	if st, ok := status.FromError(err); ok {
 		return st.Message()
 	}
-	return err.Error()
+	return safeerr.Describe("the server", err)
+}
+
+// optionsError turns a backend error into the gRPC error ListConfigOptions
+// returns: the host shows its message in the admin form.
+func optionsError(service string, err error) error {
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return status.Error(codes.Unavailable, safeerr.Describe(service, err))
 }
 
 // Validate runs cross-field consistency checks on a single connection's config.
@@ -331,6 +342,11 @@ func (s *Server) Validate(ctx context.Context, req *pluginv1.ValidateRequest) (*
 	for field, message := range chooserErrors(req.GetConnection()) {
 		fieldErrors[field] = message
 	}
+	// The capability fixes the kind; a saved service_kind that says otherwise
+	// would make Silo route the other media type here.
+	if saved := instanceFromConnection(req.GetConnection()).Kind; s.kind != "" && saved != "" && saved != s.kind {
+		fieldErrors["service_kind"] = fmt.Sprintf("this is a %s connection; service_kind must be %q", arr.KindLabel(s.kind), s.kind)
+	}
 	// The service chosen must be the one at the address. Detection that fails
 	// for any other reason does not block the save: the options probe already
 	// reports whether the server can be reached.
@@ -345,13 +361,15 @@ func (s *Server) Validate(ctx context.Context, req *pluginv1.ValidateRequest) (*
 			fieldErrors["service_kind"] = statusMessage(err)
 		}
 	}
-	// One default per service_kind, per tier. Compare only against siblings of
-	// the same kind; a config-less or different-kind sibling never conflicts.
+	// One default per service_kind, per tier. Compare only against siblings
+	// whose own saved kind matches: a sibling's kind is never assumed to be
+	// this capability's, and a config-less or other-kind sibling never
+	// conflicts.
 	for _, sib := range req.GetSiblings() {
 		if sib.GetId() == req.GetConnection().GetId() {
 			continue
 		}
-		other := s.instance(sib)
+		other := instanceFromConnection(sib)
 		if other.Kind != in.Kind {
 			continue
 		}

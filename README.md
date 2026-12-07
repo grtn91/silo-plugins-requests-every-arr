@@ -52,9 +52,11 @@ against the backend again before sending it:
   that target with a clear message. An anime override (`anime_quality_profile_id`,
   `anime_root_folder`) still wins for anime titles.
 - **Seerr:** the existing server, profile and folder checks apply.
-- **HolyArrs:** Pick rules apply to HD requests only (HolyArrs uses its 4K
-  Pick rules for 4K). The Library folder applies to both; a 4K copy goes to
-  HolyArrs' 4K folder when one is set.
+- **HolyArrs:** Pick rules and the Library folder apply to HD requests only.
+  A 4K request is approved without either, so HolyArrs uses its 4K Pick rules
+  and places the 4K copy by its own 4K settings. (HolyArrs would put a 4K copy
+  in a folder sent with the approval ahead of its 4K folder, so the plugin
+  never sends one for 4K.)
 
 Every choice a server lists is open to every requester. Leave a setting on
 Admin when not all of its choices should be.
@@ -74,15 +76,20 @@ Seerr and HolyArrs have their own approval queues. The **Approval** setting
 
 **Seerr, in Seerr:** needs *Attribute requests to* = *Map to Silo users*.
 Mapped users are created with the REQUEST permission only, so their requests
-wait in Seerr's queue. A requester who cannot be mapped fails the request
-instead of falling back to the API key's admin, which would approve it.
+wait in Seerr's queue. The requester is mapped on each connection's own Seerr.
+A requester who cannot be mapped there fails that connection's targets instead
+of falling back to the API key's admin, which would approve the request.
 Seerr users that already hold auto-approve skip the queue: Seerr decides that
 per user.
 
 **HolyArrs, in HolyArrs:** the plugin never approves. The account needs only
-the `ask` permission (and `ask_four_k` for 4K) and must not hold
-`auto_approve`; Test checks both. A request turned down in HolyArrs fails the
-Silo target.
+the `ask` permission (and `ask_four_k` for 4K), must not hold `auto_approve`,
+and must not be HolyArrs' owner (HolyArrs may approve the owner's requests on
+its own, and the key cannot read that setting). Test checks this, and every
+request checks it again before anything is asked, so a permission granted
+later fails the request instead of skipping HolyArrs' queue. An account that
+cannot be read fails the request too. A request turned down in HolyArrs fails
+the Silo target.
 
 **HolyArrs, in Silo:** the plugin approves the HolyArrs request with the
 chosen Pick rules and Library folder. With HolyArrs storage groups on and the
@@ -90,6 +97,19 @@ folder left on *HolyArrs default*, the groups place the title. A *manual*
 group leaves the folder to a person: the target stays queued and says so; pick
 a folder for the connection, let the approver pick one, or approve it in
 HolyArrs.
+
+The approval is decided when Silo hands the request over, with that
+request's route overrides and picks. If it does not go through (HolyArrs was
+slow, or rolled it back), the target's id records what is still owed, and the
+next status check retries exactly that approval, after checking the HolyArrs
+request is still for the same title and quality. Status checks never approve
+anything else: Silo polls with the connection's saved settings, which may not
+be the ones the request was routed with.
+
+**Known limitation:** if a HolyArrs admin turns a request down at the same
+moment the plugin approves it, the approval can win, because HolyArrs also
+approves turned-down requests and its API has no "only if still waiting"
+option. The window is one round trip.
 
 Radarr and Sonarr have no approval step: Silo approves.
 
@@ -124,15 +144,24 @@ Radarr/Sonarr keys (`service_kind`, `is_default`, `is_4k`, `is_default_4k`,
   `{movie,show}_pick_rules`, `{movie,show}_library_folder`, and their
   `_chosen_by` selects.
 
-The older `auto_approve` switch is still read when `approval_mode` is absent
-(HolyArrs: off means approval in HolyArrs; Seerr: off with mapped users means
-approval in Seerr).
+`approval_mode` is the only approval setting; when it is absent, approval is
+in Silo. The older plugins' `auto_approve` switch is not read.
 
 ## Moving from the separate plugins
 
 The plugin id is new, so Silo treats it as a new plugin: install it, add the
 servers again under the new server types, and point your request routes at
 them. Then disable or remove the old plugins. The old plugins are not changed.
+
+Set **Approval** explicitly when re-creating a connection that had
+auto-approve off:
+
+| Old plugin and setting | Set `approval_mode` to |
+| --- | --- |
+| HolyArrs, `auto_approve` off | `holyarrs` |
+| HolyArrs, `auto_approve` on (default) | `silo` |
+| Seerr, mapped users, `auto_approve` off | `seerr` |
+| Seerr, anything else | `silo` |
 
 ## Build and test
 

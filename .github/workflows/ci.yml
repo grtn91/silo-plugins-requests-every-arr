@@ -16,17 +16,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.26'
 
       - name: Configure module resolution
-        run: |
-          go env -w GOPROXY=direct
-          go env -w GOPRIVATE='github.com/Silo-Server/*,github.com/grtn91/*'
-          go env -w GONOSUMDB='github.com/Silo-Server/*,github.com/grtn91/*'
+        # Only the SDK fork that go.mod's replace points at is fetched
+        # directly and kept out of the checksum database; every other module
+        # goes through the Go proxy and is verified against sum.golang.org.
+        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
 
       - name: Reject committed local module replaces
         run: |
@@ -90,17 +90,17 @@ jobs:
           - goos: freebsd
             goarch: amd64
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.26'
 
       - name: Configure module resolution
-        run: |
-          go env -w GOPROXY=direct
-          go env -w GOPRIVATE='github.com/Silo-Server/*,github.com/grtn91/*'
-          go env -w GONOSUMDB='github.com/Silo-Server/*,github.com/grtn91/*'
+        # Only the SDK fork that go.mod's replace points at is fetched
+        # directly and kept out of the checksum database; every other module
+        # goes through the Go proxy and is verified against sum.golang.org.
+        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
 
       - name: Build plugin binary
         env:

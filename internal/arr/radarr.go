@@ -3,6 +3,7 @@ package arr
 import (
 	"context"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -45,8 +46,16 @@ func NewRadarrClient(httpClient *http.Client) *RadarrClient {
 	return &RadarrClient{httpClient: httpClient}
 }
 
+// http returns the injected client, or the shared same-origin-only client.
+func (c *RadarrClient) http() *http.Client {
+	if c.httpClient != nil {
+		return c.httpClient
+	}
+	return safehttp.Client
+}
+
 func (c *RadarrClient) ListMovieIntegrationOptions(ctx context.Context, integration Instance) (*IntegrationOptions, error) {
-	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.httpClient)
+	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.http())
 	rootFolders, err := ListRootFolders(ctx, client)
 	if err != nil {
 		return nil, err
@@ -75,7 +84,7 @@ func (c *RadarrClient) SubmitMovie(ctx context.Context, req Request, integration
 		return FulfillmentResult{}, fmt.Errorf("radarr: quality profile is required")
 	}
 
-	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.httpClient)
+	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.http())
 	existing, found, err := c.findMovieByTMDBID(ctx, client, req.TMDBID)
 	if err != nil {
 		return FulfillmentResult{}, err
@@ -140,7 +149,7 @@ func (c *RadarrClient) findMovieByTMDBID(ctx context.Context, client *httpclient
 }
 
 func (c *RadarrClient) CheckMovieStatus(ctx context.Context, req Request, integration Instance) (FulfillmentStatus, error) {
-	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.httpClient)
+	client := httpclient.New(integration.BaseURL, integration.APIKeyRef, c.http())
 	movieID, _ := strconv.Atoi(req.ExternalID)
 	if movieID <= 0 {
 		return FulfillmentStatus{

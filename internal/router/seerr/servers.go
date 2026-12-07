@@ -3,6 +3,7 @@ package seerrrouter
 import (
 	"context"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safeerr"
 	"strings"
 	"time"
 
@@ -158,7 +159,7 @@ func checkDestination(ctx context.Context, l *serverLister, conn Connection, f s
 	label := kindLabel(f.Kind)
 	servers, err := l.list(ctx, f.Kind)
 	if err != nil {
-		why := fmt.Sprintf("could not list Seerr's %s servers to check %%s: %v", label, err)
+		why := "could not list Seerr's " + label + " servers to check %s: " + safeerr.Describe("Seerr", err)
 		if c.dest.ServerID != nil {
 			c.unreachable[f.Server] = fmt.Sprintf(why, f.Server)
 		}
@@ -202,7 +203,7 @@ func checkDestination(ctx context.Context, l *serverLister, conn Connection, f s
 
 	details, err := l.get(ctx, f.Kind, target.ID)
 	if err != nil {
-		why := fmt.Sprintf("could not read the profiles and folders of Seerr's %s server %q to check %%s: %v", label, target.Name, err)
+		why := fmt.Sprintf("could not read the profiles and folders of Seerr's %s server %q to check ", label, target.Name) + "%s: " + safeerr.Describe("Seerr", err)
 		if c.dest.ProfileID != nil {
 			c.unreachable[f.Profile] = fmt.Sprintf(why, f.Profile)
 		}

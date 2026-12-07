@@ -816,7 +816,7 @@ func TestFulfillMappedAutoApproveOffGrantsRequestOnly(t *testing.T) {
 	for _, mode := range []map[string]any{
 		{"requester_mode": "mapped", "approval_mode": "seerr"},
 		// The older switch, from before approval_mode.
-		{"requester_mode": "mapped", "auto_approve": false},
+		{"requester_mode": "mapped", "approval_mode": "seerr"},
 	} {
 		testMappedRequestOnly(t, mode)
 	}
@@ -891,8 +891,8 @@ func TestFulfillRequireMappedUserFailsWhenUnmapped(t *testing.T) {
 	if requestCalled {
 		t.Fatalf("require_mapped_user on: must NOT submit the request when the user can't be mapped")
 	}
-	if resp.GetMessage() == "" || len(resp.GetTargets()) != 0 {
-		t.Fatalf("want a request-level failure message and no targets, got msg=%q targets=%d", resp.GetMessage(), len(resp.GetTargets()))
+	if len(resp.GetTargets()) != 1 || resp.Targets[0].Status != "failed" {
+		t.Fatalf("want a failed target for the connection, got %+v", resp)
 	}
 }
 

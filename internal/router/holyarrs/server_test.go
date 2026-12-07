@@ -63,7 +63,7 @@ func TestFulfillAutoApprovedAskIsNotApprovedAgain(t *testing.T) {
 
 func TestFulfillApprovalDisabledLeavesTheAskWaiting(t *testing.T) {
 	f := newFake(t)
-	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", map[string]any{"auto_approve": false})))
+	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", map[string]any{"approval_mode": "holyarrs"})))
 	if tg.Status != "queued" || tg.ExternalStatus != "asked" || tg.ExternalId != "101" || tg.Wording.GetLabel() != "Awaiting approval" {
 		t.Fatalf("target = %+v", tg)
 	}
@@ -76,7 +76,8 @@ func TestFulfillApprovalWithoutPermissionKeepsTheID(t *testing.T) {
 	f := newFake(t)
 	f.setPerms("ask")
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.Status != "queued" || tg.ExternalId != "101" || tg.ExternalStatus != "asked" {
+	// The approval is still owed: the id carries it for CheckStatus.
+	if tg.Status != "queued" || tg.ExternalId != "101~a0.0.h" || tg.ExternalStatus != "asked" {
 		t.Fatalf("target = %+v", tg)
 	}
 	if !strings.Contains(tg.Message, "not approved yet") || !strings.Contains(tg.Message, "403") {
@@ -91,7 +92,7 @@ func TestFulfillApprovalFailureAfterCreatePreservesTheID(t *testing.T) {
 		return true
 	}
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.Status != "queued" || tg.ExternalId != "101" || !strings.Contains(tg.Message, "retried") {
+	if tg.Status != "queued" || tg.ExternalId != "101~a0.0.h" || !strings.Contains(tg.Message, "retried") {
 		t.Fatalf("target = %+v", tg)
 	}
 }
@@ -186,7 +187,7 @@ func TestFulfillUnsupportedQualityFailsWithoutDowngrade(t *testing.T) {
 	f := newFake(t)
 	f.setPerms("ask", "approve") // no ask_four_k
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{uhd}, f.conn("c1", map[string]any{"supports_4k": true})))
-	if tg.Status != "failed" || !strings.Contains(tg.Message, "cannot be asked for") {
+	if tg.Status != "failed" || !strings.Contains(tg.Message, "HTTP 400") || strings.Contains(tg.Message, "cannot be asked for") {
 		t.Fatalf("target = %+v", tg)
 	}
 	if len(f.creates) != 1 || f.creates[0].Quality != "4k" {
@@ -230,7 +231,7 @@ func TestFulfillMultipleConnectionsAndPartialFailure(t *testing.T) {
 	if got["good"].GetStatus() != "queued" || got["bad"].GetStatus() != "failed" || got["down"].GetStatus() != "failed" {
 		t.Fatalf("targets = %+v", resp.Targets)
 	}
-	if !strings.Contains(got["bad"].Message, "the movies part is off") {
+	if !strings.Contains(got["bad"].Message, "HTTP 400") || strings.Contains(got["bad"].Message, "the movies part is off") {
 		t.Fatalf("bad message = %q", got["bad"].Message)
 	}
 	if strings.Contains(got["down"].Message, testKey) {
@@ -352,7 +353,7 @@ func TestFulfillConflictWithoutAMatchFails(t *testing.T) {
 		return true
 	}
 	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.Status != "failed" || tg.ExternalId != "" || !strings.Contains(tg.Message, "switched off") {
+	if tg.Status != "failed" || tg.ExternalId != "" || !strings.Contains(tg.Message, "HTTP 409") || strings.Contains(tg.Message, "switched off") {
 		t.Fatalf("target = %+v", tg)
 	}
 	if _, approves, _ := f.counts(); approves != 0 {
@@ -504,14 +505,28 @@ func TestCheckStatusTransientFailuresKeepTheLastStatus(t *testing.T) {
 	}
 }
 
+// checkStatusFor polls like Silo does: with the request and the saved config.
+func checkStatusFor(t *testing.T, d *pluginv1.RequestDescriptor, refs []*pluginv1.TargetRef, conns ...*pluginv1.RouterConnection) []*pluginv1.TargetStatus {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := New().CheckStatus(ctx, &pluginv1.CheckStatusRequest{Request: d, Targets: refs, Connections: conns})
+	if err != nil {
+		t.Fatalf("CheckStatus: %v", err)
+	}
+	return resp.Statuses
+}
+
 func TestCheckStatusRetriesApproval(t *testing.T) {
 	f := newFake(t)
-	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", State: holyarrs.StateAsked})
-	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", State: holyarrs.StateAsked})
-	sts := checkStatus(t, []*pluginv1.TargetRef{
-		{Quality: "1080p", ConnectionId: "auto", ExternalId: "1"},
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", State: holyarrs.StateAsked})
+	f.addAsk(holyarrs.Ask{ID: 2, Kind: "movie", TMDBID: "693134", Ref: "tmdb:693134", State: holyarrs.StateAsked})
+	// Only the id decides: a marked target is approved, a plain one never,
+	// whatever the saved config says.
+	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{
+		{Quality: "1080p", ConnectionId: "auto", ExternalId: "1~a0.0.h"},
 		{Quality: "1080p", ConnectionId: "manual", ExternalId: "2"},
-	}, f.conn("auto", nil), f.conn("manual", map[string]any{"auto_approve": false}))
+	}, f.conn("auto", nil), f.conn("manual", nil))
 	if len(sts) != 2 || sts[0].ExternalStatus != "approved/searching" || sts[1].ExternalStatus != "asked" {
 		t.Fatalf("statuses = %+v", sts)
 	}
@@ -540,9 +555,9 @@ func TestTestConnection(t *testing.T) {
 		{"valid", nil, nil, true, "connected"},
 		{"4k valid", nil, map[string]any{"supports_4k": true}, true, "connected"},
 		{"missing approve", func(f *fake) { f.setPerms("ask") }, nil, false, "approve"},
-		{"approve not needed when off", func(f *fake) { f.setPerms("ask") }, map[string]any{"auto_approve": false}, true, "connected"},
+		{"approve not needed when off", func(f *fake) { f.setPerms("ask") }, map[string]any{"approval_mode": "holyarrs"}, true, "connected"},
 		{"missing ask_four_k", func(f *fake) { f.setPerms("ask", "approve") }, map[string]any{"supports_4k": true}, false, "ask_four_k"},
-		{"auto-approving account with approval off", func(f *fake) { f.setPerms("ask", "auto_approve") }, map[string]any{"auto_approve": false}, false, "auto_approve"},
+		{"auto-approving account with approval off", func(f *fake) { f.setPerms("ask", "auto_approve") }, map[string]any{"approval_mode": "holyarrs"}, false, "auto_approve"},
 		{"anonymous", func(f *fake) { f.me["id"] = 0 }, nil, false, "did not authenticate"},
 		{"html", func(f *fake) {
 			f.onGet = nil
@@ -688,8 +703,9 @@ func TestFulfillSaysWhenPickRulesCouldNotApply(t *testing.T) {
 
 func TestCheckStatusRetriesApprovalWithPickRules(t *testing.T) {
 	f := newFake(t)
-	f.addAsk(holyarrs.Ask{ID: 1, Kind: "show", Quality: "standard", State: holyarrs.StateAsked})
-	checkStatus(t, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1"}}, f.conn("c1", map[string]any{"show_pick_rules": "8"}))
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "show", TMDBID: "1399", Ref: "tmdb:1399", Quality: "standard", State: holyarrs.StateAsked})
+	// The rules come from the id, not from the saved config (which has none).
+	checkStatusFor(t, show, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a8.0.h"}}, f.conn("c1", nil))
 	if len(f.approveRules) != 1 || f.approveRules[0] != 8 {
 		t.Fatalf("approveRules = %v", f.approveRules)
 	}
@@ -756,7 +772,7 @@ func TestPickRulesNeedThePluginToApprove(t *testing.T) {
 	if r.Ok || !strings.Contains(r.Message, "auto_approve permission") {
 		t.Fatalf("auto-approving account: %+v", r)
 	}
-	c := parse(t, map[string]any{"auto_approve": false, "show_pick_rules": "8"})
+	c := parse(t, map[string]any{"approval_mode": "holyarrs", "show_pick_rules": "8"})
 	if c.FieldErrors()["show_pick_rules"] == "" {
 		t.Fatal("pick rules with approval off accepted")
 	}

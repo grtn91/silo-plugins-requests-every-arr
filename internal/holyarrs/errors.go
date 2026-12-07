@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -84,11 +85,15 @@ func Describe(err error) string {
 	if err == nil {
 		return ""
 	}
-	if code, body, ok := ParseError(err); ok {
-		if msg := clean(body.Error); msg != "" {
-			return fmt.Sprintf("HolyArrs: %s (HTTP %d)", msg, code)
-		}
+	// HolyArrs' own error text is never passed on: an error that echoes the
+	// request, or a proxy page, could carry a credential. The status code
+	// and a locally written explanation say what went wrong.
+	if code, _, ok := ParseError(err); ok {
 		switch {
+		case code == http.StatusConflict:
+			return "HolyArrs refused it as a conflict: already decided, already asked, or the quality is taken (HTTP 409)"
+		case code == http.StatusBadRequest:
+			return "HolyArrs rejected the request as invalid (HTTP 400)"
 		case code == http.StatusUnauthorized:
 			return "HolyArrs rejected the API key (HTTP 401)"
 		case code == http.StatusForbidden:
@@ -103,6 +108,8 @@ func Describe(err error) string {
 		return fmt.Sprintf("HolyArrs answered HTTP %d", code)
 	}
 	switch {
+	case errors.Is(err, safehttp.ErrCrossOriginRedirect):
+		return "HolyArrs redirected to another address; the plugin does not follow it with the API key; check the base URL"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "HolyArrs did not answer in time"
 	case errors.Is(err, context.Canceled):

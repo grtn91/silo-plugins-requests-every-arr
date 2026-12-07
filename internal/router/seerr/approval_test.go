@@ -2,6 +2,8 @@ package seerrrouter
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,8 +31,8 @@ func TestApprovalModeParsing(t *testing.T) {
 		{map[string]any{}, false, ""},
 		{map[string]any{"requester_mode": "mapped", "approval_mode": "seerr"}, true, ""},
 		{map[string]any{"requester_mode": "mapped", "approval_mode": "silo", "auto_approve": false}, false, ""},
-		{map[string]any{"requester_mode": "mapped", "auto_approve": false}, true, ""},
-		// Without mapped requesters auto_approve never meant Seerr approval.
+		// The older auto_approve switch is not read: approval_mode is the only input.
+		{map[string]any{"requester_mode": "mapped", "auto_approve": false}, false, ""},
 		{map[string]any{"auto_approve": false}, false, ""},
 		{map[string]any{"approval_mode": "seerr"}, true, keyApprovalMode},
 		{map[string]any{"approval_mode": "nobody"}, false, keyApprovalMode},
@@ -75,8 +77,66 @@ func TestApprovalInSeerrNeverFallsBackToAdmin(t *testing.T) {
 		Qualities:   []*pluginv1.RequestedQuality{{Id: "1080p"}},
 		Connections: []*pluginv1.RouterConnection{{Id: "c1", BaseUrl: srv.URL, ApiKey: "k", Config: cfg}},
 	})
-	if err != nil || len(resp.GetTargets()) != 0 || !strings.Contains(resp.GetMessage(), "could not map") || created != 0 {
-		t.Fatalf("resp = %+v err = %v created = %d; want a request-level failure and no request as admin", resp, err, created)
+	if err != nil || len(resp.GetTargets()) != 1 || resp.Targets[0].Status != "failed" ||
+		!strings.Contains(resp.Targets[0].Message, "could not map") || created != 0 {
+		t.Fatalf("resp = %+v err = %v created = %d; want a failed target and no request as admin", resp, err, created)
+	}
+}
+
+// Requester ids are local to one Seerr: each connection maps the requester
+// on its own Seerr, and a failure there fails only that connection.
+func TestRequesterMappedPerConnection(t *testing.T) {
+	type seen struct {
+		users   int
+		userIDs []int
+	}
+	newSeerr := func(userID int, fail bool, st *seen) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/api/v1/user":
+				st.users++
+				if fail {
+					http.Error(w, "boom", http.StatusInternalServerError)
+					return
+				}
+				_, _ = w.Write([]byte(fmt.Sprintf(`{"results":[{"id":%d,"email":"bob@example.com"}]}`, userID)))
+			case r.URL.Path == "/api/v1/request" && r.Method == http.MethodPost:
+				var body struct {
+					UserID int `json:"userId"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				st.userIDs = append(st.userIDs, body.UserID)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":55,"status":1,"media":{"status":2,"tmdbId":42}}`))
+			}
+		}))
+	}
+	var a, b, c seen
+	srvA, srvB, srvC := newSeerr(7, false, &a), newSeerr(9, false, &b), newSeerr(0, true, &c)
+	defer srvA.Close()
+	defer srvB.Close()
+	defer srvC.Close()
+	cfgSilo, _ := structpb.NewStruct(map[string]any{"requester_mode": "mapped"})
+	cfgSeerr, _ := structpb.NewStruct(map[string]any{"requester_mode": "mapped", "approval_mode": "seerr"})
+	resp, err := (&Server{}).Fulfill(context.Background(), &pluginv1.FulfillRequest{
+		Request:   &pluginv1.RequestDescriptor{MediaType: "movie", ExternalIds: map[string]string{"tmdb": "42"}, RequesterEmail: "bob@example.com"},
+		Qualities: []*pluginv1.RequestedQuality{{Id: "1080p"}},
+		Connections: []*pluginv1.RouterConnection{
+			{Id: "a", BaseUrl: srvA.URL, ApiKey: "k", Config: cfgSilo},
+			{Id: "b", BaseUrl: srvB.URL, ApiKey: "k", Config: cfgSeerr},
+			{Id: "c", BaseUrl: srvC.URL, ApiKey: "k", Config: cfgSeerr},
+		},
+	})
+	if err != nil || len(resp.GetTargets()) != 3 {
+		t.Fatalf("resp = %+v err = %v", resp, err)
+	}
+	if len(a.userIDs) != 1 || a.userIDs[0] != 7 || len(b.userIDs) != 1 || b.userIDs[0] != 9 || len(c.userIDs) != 0 {
+		t.Fatalf("user ids sent: a=%v b=%v c=%v", a.userIDs, b.userIDs, c.userIDs)
+	}
+	for _, tg := range resp.Targets {
+		if want := map[string]string{"a": "queued", "b": "queued", "c": "failed"}[tg.ConnectionId]; tg.Status != want {
+			t.Fatalf("target %s = %+v, want %s", tg.ConnectionId, tg, want)
+		}
 	}
 }
 
@@ -126,5 +186,27 @@ func TestFulfillFailsTargetsOfMisconfiguredConnection(t *testing.T) {
 	if err != nil || len(resp.GetTargets()) != 2 || resp.GetTargets()[0].GetStatus() != "failed" ||
 		!strings.Contains(resp.GetTargets()[0].GetMessage(), "Mapped") {
 		t.Fatalf("resp = %+v, %v", resp, err)
+	}
+}
+
+// A Seerr error body that echoes the key never reaches the target message.
+func TestSeerrErrorTextIsNotPassedOn(t *testing.T) {
+	const echoed = "c2VjcmV0LWtleS10aGF0LXNlZXJyLWVjaG9lZA=="
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"database error for key ` + echoed + `"}`))
+	}))
+	defer srv.Close()
+	resp, err := (&Server{}).Fulfill(context.Background(), &pluginv1.FulfillRequest{
+		Request:     &pluginv1.RequestDescriptor{MediaType: "movie", ExternalIds: map[string]string{"tmdb": "42"}},
+		Qualities:   []*pluginv1.RequestedQuality{{Id: "1080p"}},
+		Connections: []*pluginv1.RouterConnection{{Id: "c1", BaseUrl: srv.URL, ApiKey: echoed}},
+	})
+	if err != nil || len(resp.GetTargets()) != 1 {
+		t.Fatalf("resp = %+v err = %v", resp, err)
+	}
+	if m := resp.Targets[0].GetMessage(); strings.Contains(m, echoed) || strings.Contains(m, "database error") || !strings.Contains(m, "HTTP 500") {
+		t.Fatalf("message = %q", m)
 	}
 }

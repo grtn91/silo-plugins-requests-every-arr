@@ -6,36 +6,55 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Read-only by default; only the jobs that push a tag or publish the release
+# may write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
       - name: Determine version
         id: version
         run: |
+          set -euo pipefail
+          # Every version, from a pushed tag, the latest tag or the manifest,
+          # must be plain MAJOR.MINOR.PATCH before it is used anywhere: it
+          # ends up in a tag, a commit message, ldflags and file names.
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          check() {
+            if ! [[ "$1" =~ $semver ]]; then
+              echo "::error::not a MAJOR.MINOR.PATCH version: $2"
+              exit 1
+            fi
+          }
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="${GITHUB_REF_NAME}"
             version="${tag#v}"
+            check "$version" "tag"
           else
             latest=$(git tag -l 'v*' --sort=-v:refname | head -n1)
             if [ -z "$latest" ]; then
               version=$(jq -r '.version' manifest.json)
+              check "$version" "manifest.json version"
             else
               base="${latest#v}"
+              check "$base" "latest tag"
               IFS='.' read -r major minor patch <<< "$base"
               patch=$((patch + 1))
               version="${major}.${minor}.${patch}"
             fi
+            check "$version" "next version"
             tag="v${version}"
 
             jq --arg v "$version" '.version = $v' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
@@ -60,19 +79,19 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.version.outputs.tag }}
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.26'
 
       - name: Configure module resolution
-        run: |
-          go env -w GOPROXY=direct
-          go env -w GOPRIVATE='github.com/Silo-Server/*,github.com/grtn91/*'
-          go env -w GONOSUMDB='github.com/Silo-Server/*,github.com/grtn91/*'
+        # Only the SDK fork that go.mod's replace points at is fetched
+        # directly and kept out of the checksum database; every other module
+        # goes through the Go proxy and is verified against sum.golang.org.
+        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
 
       - name: Test
         env:
@@ -80,8 +99,10 @@ jobs:
         run: go test -race ./...
 
       - name: Check the tag matches the manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          test "$(jq -r '.version' manifest.json)" = "${{ needs.version.outputs.version }}"
+          test "$(jq -r '.version' manifest.json)" = "$VERSION"
 
   build:
     needs: [version, test]
@@ -102,19 +123,19 @@ jobs:
             goarch: amd64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.version.outputs.tag }}
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.26'
 
       - name: Configure module resolution
-        run: |
-          go env -w GOPROXY=direct
-          go env -w GOPRIVATE='github.com/Silo-Server/*,github.com/grtn91/*'
-          go env -w GONOSUMDB='github.com/Silo-Server/*,github.com/grtn91/*'
+        # Only the SDK fork that go.mod's replace points at is fetched
+        # directly and kept out of the checksum database; every other module
+        # goes through the Go proxy and is verified against sum.golang.org.
+        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
 
       - name: Reject committed local SDK replaces
         run: |
@@ -129,17 +150,18 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
           GOWORK: off
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p dist
           binary="plugin-${GOOS}-${GOARCH}"
-          version="${{ needs.version.outputs.version }}"
+          version="$VERSION"
           go build -trimpath -ldflags="-s -w -X main.version=${version}" -o "dist/${binary}" .
           checksum=$(shasum -a 256 "dist/${binary}" | awk '{print $1}')
           printf '%s  %s\n' "$checksum" "$binary" > dist/checksums.txt
           sed "s/__CHECKSUM__/${checksum}/" manifest.json > "dist/manifest-${GOOS}-${GOARCH}.json"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: plugin-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -150,11 +172,13 @@ jobs:
   release:
     needs: [version, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
 
@@ -171,7 +195,7 @@ jobs:
           sort -u -o release/checksums.txt release/checksums.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           files: |

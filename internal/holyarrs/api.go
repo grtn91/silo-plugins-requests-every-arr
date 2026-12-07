@@ -3,6 +3,7 @@ package holyarrs
 import (
 	"context"
 	"fmt"
+	"github.com/grtn91/silo-plugins-requests-every-arr/internal/safehttp"
 	"net/url"
 	"strconv"
 
@@ -19,7 +20,7 @@ type Client struct {
 // New builds a client for baseURL with apiKey. The key is only ever sent as
 // the X-Api-Key header.
 func New(baseURL, apiKey string) *Client {
-	return &Client{c: httpclient.New(baseURL, apiKey, nil)}
+	return &Client{c: safehttp.New(baseURL, apiKey)}
 }
 
 // GetMe returns the account behind the API key. A 2xx answer that is not an
