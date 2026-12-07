@@ -109,7 +109,7 @@ func Status(service string, code int) string {
 // values whole, JSON keys included), bearer tokens, and long hex runs such as
 // *arr API keys.
 var secretish = regexp.MustCompile(`(?i)\b(?:hak|hap)_[A-Za-z0-9]+|` +
-	`(?:api[_-]?key|apikey|token|password|secret|authorization)"?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)|` +
+	`(?:api[_-]?key|apikey|token|password|secret|authorization)"?\s*[=:]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+)|` +
 	`bearer\s+\S+|` +
 	`\b[A-Fa-f0-9]{24,}\b`)
 
@@ -119,6 +119,10 @@ var secretish = regexp.MustCompile(`(?i)\b(?:hak|hap)_[A-Za-z0-9]+|` +
 var base64ish = regexp.MustCompile(`[A-Za-z0-9+/]{32,}={0,2}`)
 
 func keyLike(s string) bool {
+	// A run with a slash is a path unless it ends like base64 does.
+	if strings.Contains(s, "/") && !strings.HasSuffix(s, "=") {
+		return false
+	}
 	var upper, lower, digit bool
 	for _, c := range s {
 		switch {
@@ -149,4 +153,17 @@ func Scrub(s string, known ...string) string {
 		}
 		return m
 	})
+}
+
+// tokenPattern is what a backend status name looks like ("downloading",
+// "completed/importPending", "approved/searching").
+var tokenPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_/-]{0,63}$`)
+
+// Token passes on a backend status name only when it looks like one; Silo
+// stores and logs external statuses, so other text becomes "unknown".
+func Token(s string) string {
+	if s == "" || tokenPattern.MatchString(s) {
+		return s
+	}
+	return "unknown"
 }

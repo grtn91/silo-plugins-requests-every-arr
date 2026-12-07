@@ -186,8 +186,8 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 			Quality:        tref.GetQuality(),
 			ConnectionId:   tref.GetConnectionId(),
 			Status:         string(st.Status),
-			ExternalStatus: st.ExternalStatus,
-			Message:        st.Message,
+			ExternalStatus: safeerr.Token(st.ExternalStatus),
+			Message:        safeerr.Scrub(st.Message, in.APIKeyRef),
 			Progress:       progressToProto(st.Progress),
 		})
 	}

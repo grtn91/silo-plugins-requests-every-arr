@@ -94,7 +94,8 @@ func TestMarkedAskForAnotherTitleIsNotApproved(t *testing.T) {
 	if _, approves, _ := f.counts(); approves != 0 {
 		t.Fatalf("approves = %d, want 0", approves)
 	}
-	if len(sts) != 2 || !strings.Contains(sts[0].Message, "no longer matches") {
+	// Neither is reported: they are not the asks the targets were made for.
+	if len(sts) != 0 {
 		t.Fatalf("statuses = %+v", sts)
 	}
 }
@@ -217,7 +218,7 @@ func TestFourKMarkerOnAStandardAskIsNotApproved(t *testing.T) {
 		// An HD marker on the connection's own 4K line: the line differs.
 		{Quality: "1080p", ConnectionId: "c1", ExternalId: "2~a0.0.h.standard"},
 	}, f.conn("c1", nil))
-	if _, approves, _ := f.counts(); approves != 0 || len(sts) != 2 {
+	if _, approves, _ := f.counts(); approves != 0 || len(sts) != 0 {
 		t.Fatalf("approves = %d statuses = %+v", approves, sts)
 	}
 }
@@ -249,7 +250,8 @@ func TestJoinedAskTheRequestCannotIdentifyGetsNoMarker(t *testing.T) {
 	}
 	tvdbOnly := &pluginv1.RequestDescriptor{MediaType: "series", Title: "GoT", ExternalIds: map[string]string{"tvdb": "121361"}}
 	tg := one(t, fulfill(t, tvdbOnly, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
-	if tg.ExternalId != "9" || !strings.Contains(tg.Message, "approve it in HolyArrs") {
+	// One instruction, not a promised retry next to it.
+	if tg.ExternalId != "9" || !strings.Contains(tg.Message, "approve it in HolyArrs") || strings.Contains(tg.Message, "retried") {
 		t.Fatalf("target = %+v", tg)
 	}
 }
@@ -280,5 +282,35 @@ func TestUnknownStateIsNotPassedOn(t *testing.T) {
 	sts := checkStatus(t, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1"}}, f.conn("c1", nil))
 	if len(sts) != 1 || sts[0].ExternalStatus != "unknown" {
 		t.Fatalf("statuses = %+v", sts)
+	}
+}
+
+// A marked target whose ask is now a finished, different title is not
+// reported: its status would describe someone else's request.
+func TestMarkedTerminalAskForAnotherTitleIsNotReported(t *testing.T) {
+	f := newFake(t)
+	f.addAsk(holyarrs.Ask{ID: 1, Kind: "movie", TMDBID: "11", Ref: "tmdb:11", Quality: "standard", State: holyarrs.StateTurnedDown})
+	sts := checkStatusFor(t, movie, []*pluginv1.TargetRef{{Quality: "1080p", ConnectionId: "c1", ExternalId: "1~a0.0.h.standard"}}, f.conn("c1", nil))
+	if len(sts) != 0 {
+		t.Fatalf("statuses = %+v", sts)
+	}
+}
+
+// An approval answer with a line that is not a HolyArrs line id never
+// reaches the external id.
+func TestOddLineIsNotWrittenIntoTheID(t *testing.T) {
+	for _, line := range []string{"", "Weird Line; apikey=x"} {
+		f := newFake(t)
+		f.onApprove = func(w http.ResponseWriter, id int64) bool {
+			a := *f.find(id)
+			a.Quality = line
+			reply(w, 503, map[string]string{"error": "slow"})
+			f.find(id).Quality = line
+			return true
+		}
+		tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, f.conn("c1", nil)))
+		if _, ok := parseTargetRef(tg.ExternalId); !ok || strings.Contains(tg.ExternalId, "~") {
+			t.Fatalf("line %q: target = %+v", line, tg)
+		}
 	}
 }

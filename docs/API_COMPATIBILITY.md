@@ -187,7 +187,16 @@ quality line, and drops any id that matches neither form (a 4K marker with
 options included). An ask the request's own ids cannot identify again (for
 example a TVDB-only request joined to an ask made by TMDB) gets no marker;
 its message says to approve it in HolyArrs. The marker is never sent to
-HolyArrs. Unknown ask states and step names reach Silo as `unknown`.
+HolyArrs. A marked target whose ask no longer matches is neither reported nor
+approved; its last status stands. Unknown ask states and step names reach
+Silo as `unknown` unless they look like plain state names.
+
+Known gaps, accepted: the plugin does not fingerprint a HolyArrs instance, so
+a connection repointed at another HolyArrs whose ask with the same id is for
+the same title and line would be approved there with the recorded options.
+And an ask an admin moved to another main-copy line while it was being added
+can roll back to its first line, which no longer matches the marker; approve
+that one in HolyArrs.
 
 Race: `decideAsk` approves `turned_down` asks too and the approve call has no
 expected-state precondition, so an approval sent while an admin turns the ask

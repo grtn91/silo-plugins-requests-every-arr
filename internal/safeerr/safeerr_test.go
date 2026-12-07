@@ -73,18 +73,32 @@ func TestDescribeRefusedRedirectHidesLocation(t *testing.T) {
 }
 
 func TestScrubKeepsTitlesAndRedactsKeys(t *testing.T) {
-	keep := "Imported The-Lord-of-the-Rings-The-Fellowship-of-the-Ring-2001-Extended-1080p.mkv"
-	if got := Scrub(keep); got != keep {
-		t.Errorf("Scrub(%q) = %q", keep, got)
+	for _, keep := range []string{
+		"Imported The-Lord-of-the-Rings-The-Fellowship-of-the-Ring-2001-Extended-1080p.mkv",
+		"No files in /data/Movies2021/TheFellowshipOfTheRing2001Extended",
+	} {
+		if got := Scrub(keep); got != keep {
+			t.Errorf("Scrub(%q) = %q", keep, got)
+		}
 	}
 	for _, in := range []string{
 		`password: "two words"`,
+		`{"password":"has \"quoted\" words"}`,
 		`{"apiKey":"MTY5ODc2NTQzMjEwOTg3NjU0MzIxMGFiY2RlZg=="}`,
 		"key MTY5ODc2NTQzMjEwOTg3NjU0MzIxMGFiY2RlZg== seen",
 	} {
 		got := Scrub(in)
 		if strings.Contains(got, "words") || strings.Contains(got, "MTY5ODc2") {
 			t.Errorf("Scrub(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestToken(t *testing.T) {
+	for in, want := range map[string]string{"": "", "completed/importPending": "completed/importPending",
+		"warning": "warning", "bad status: apikey=1": "unknown", "x y": "unknown"} {
+		if got := Token(in); got != want {
+			t.Errorf("Token(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

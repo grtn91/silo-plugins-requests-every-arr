@@ -307,11 +307,16 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 		// someone approved that HolyArrs is still adding (and may roll back).
 		// A poll can approve it only if it can tell the ask again, so an ask
 		// the request's own ids do not identify is left to HolyArrs.
+		// The line must be a valid HolyArrs line id: it is written into the
+		// external id, which Silo stores and logs.
 		if !settled(ask) {
-			if stillFor(ask, t, q.GetIs4K(), ask.Quality) {
+			if validQualityID(ask.Quality) && stillFor(ask, t, q.GetIs4K(), ask.Quality) {
 				pending = &pendingApproval{Body: body, FourK: q.GetIs4K(), Line: ask.Quality}
 			} else {
-				notes = append(notes, "if HolyArrs puts it back to waiting, approve it in HolyArrs: this request's ids do not identify the HolyArrs request for a retry")
+				for i, n := range notes {
+					notes[i] = strings.TrimSuffix(n, retryPromise)
+				}
+				notes = append(notes, "approve it in HolyArrs if it stays waiting: the plugin cannot identify this HolyArrs request again to retry")
 			}
 		}
 	}
@@ -379,14 +384,17 @@ func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, bo
 		// HolyArrs' storage group leaves the folder to a person. Retrying
 		// changes nothing until someone picks one, so say who can.
 		return ask, fmt.Sprintf("not approved yet: HolyArrs' storage group %q leaves the Library folder to a person; "+
-			"pick a Library folder for this connection (or let the approver pick one), or approve the request in HolyArrs", eb.StorageGroup)
+			"approve this request in HolyArrs and pick the folder there (a Library folder set on the connection, or picked by the approver, helps later requests)", eb.StorageGroup)
 	}
 	why := "no usable answer"
 	if err != nil {
 		why = holyarrs.Describe(err)
 	}
-	return ask, "created in HolyArrs but not approved yet (" + why + "); approval is retried on the next status check"
+	return ask, "created in HolyArrs but not approved yet (" + why + ")" + retryPromise
 }
+
+// retryPromise ends an approval failure note when a status check retries it.
+const retryPromise = "; approval is retried on the next status check"
 
 // choicesNotApplied says a chosen Pick rules or Library folder could not be
 // applied because HolyArrs had approved the request before the plugin could.
@@ -481,14 +489,16 @@ func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusReque
 		if ask.ID != id {
 			continue
 		}
+		// A marked target's ask must still be the one it was made for, in
+		// any state: an ask that is not (the connection now points at
+		// another HolyArrs) is neither reported nor approved, and the last
+		// status stands.
+		if tref.Pending != nil && (titleErr != nil || !stillFor(ask, t, tref.Pending.FourK, tref.Pending.Line)) {
+			continue
+		}
 		statuses = append(statuses, statusOf(ref, ask, nil, cs.conn.APIKey))
 		if tref.Pending != nil && ask.State == holyarrs.StateAsked {
-			if titleErr == nil && stillFor(ask, t, tref.Pending.FourK, tref.Pending.Line) {
-				waiting = append(waiting, pending{cs, ask, tref.Pending, len(statuses) - 1, ref.GetExternalId()})
-			} else {
-				statuses[len(statuses)-1].Message = joinMessages(statuses[len(statuses)-1].GetMessage(),
-					"not approved: the HolyArrs request no longer matches this title and quality")
-			}
+			waiting = append(waiting, pending{cs, ask, tref.Pending, len(statuses) - 1, ref.GetExternalId()})
 		}
 	}
 	// Approvals go last and only while time is left, so a slow HolyArrs
@@ -634,7 +644,7 @@ func permissionProblems(me *holyarrs.Me, conn Connection) string {
 	// auto-approval depends on a setting this key may not read, so the
 	// check covers other accounts only.
 	if !conn.AutoApprove && me.Role != "owner" && me.Has(holyarrs.PermAutoApprove) {
-		return fmt.Sprintf("approval is set to HolyArrs, but the HolyArrs account %q has the auto_approve permission, so HolyArrs would approve its requests without an admin; remove that permission or set approval to Silo", me.Name)
+		return "approval is set to HolyArrs, but the HolyArrs account has the auto_approve permission, so HolyArrs would approve its requests without an admin; remove that permission or set approval to Silo"
 	}
 	// Chosen Pick rules and folders are sent with the plugin's approval.
 	// HolyArrs' own auto-approval runs first and takes its request settings.
