@@ -1,0 +1,214 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Read-only by default; only the jobs that push a tag or publish the release
+# may write.
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: version
+        run: |
+          set -euo pipefail
+          # Every version, from a pushed tag, the latest tag or the manifest,
+          # must be plain MAJOR.MINOR.PATCH before it is used anywhere: it
+          # ends up in a tag, a commit message, ldflags and file names.
+          # No leading zeros and at most 9 digits per part, so the parts are
+          # plain decimal numbers for the shell's arithmetic.
+          semver='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+          check() {
+            if ! [[ "$1" =~ $semver ]]; then
+              echo "::error::not a MAJOR.MINOR.PATCH version: $2"
+              exit 1
+            fi
+          }
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+            check "$version" "tag"
+          else
+            latest=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+            if [ -z "$latest" ]; then
+              version=$(jq -r '.version' manifest.json)
+              check "$version" "manifest.json version"
+            else
+              base="${latest#v}"
+              check "$base" "latest tag"
+              IFS='.' read -r major minor patch <<< "$base"
+              patch=$((patch + 1))
+              version="${major}.${minor}.${patch}"
+            fi
+            check "$version" "next version"
+            tag="v${version}"
+
+            jq --arg v "$version" '.version = $v' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add manifest.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: bump version to ${version}"
+            fi
+            git tag "$tag"
+            # Push only the tag. main is protected (PRs only), so pushing the
+            # bump commit there fails the whole run. The version is always
+            # derived from the latest tag, and the tag's commit carries the
+            # bumped manifest, so the released manifest-*.json stays correct
+            # even though main's manifest.json is never rewritten.
+            git push origin "refs/tags/${tag}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26'
+
+      - name: Configure module resolution
+        # Only the SDK fork that go.mod's replace points at is fetched
+        # directly and kept out of the checksum database; every other module
+        # goes through the Go proxy and is verified against sum.golang.org.
+        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
+
+      - name: Test
+        env:
+          GOWORK: off
+        run: go test -race ./...
+
+      - name: Check the tag matches the manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          test "$(jq -r '.version' manifest.json)" = "$VERSION"
+
+  build:
+    needs: [version, test]
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+          - os: ubuntu-latest
+            goos: darwin
+            goarch: arm64
+          - os: ubuntu-latest
+            goos: freebsd
+            goarch: amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26'
+
+      - name: Configure module resolution
+        # Only the SDK fork that go.mod's replace points at is fetched
+        # directly and kept out of the checksum database; every other module
+        # goes through the Go proxy and is verified against sum.golang.org.
+        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
+
+      - name: Reject committed local SDK replaces
+        run: |
+          if grep -Eq '=>\s*(\.|/)' go.mod; then
+            echo "go.mod contains a machine-local replace directive."
+            exit 1
+          fi
+
+      - name: Build plugin binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+          GOWORK: off
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          binary="plugin-${GOOS}-${GOARCH}"
+          version="$VERSION"
+          go build -trimpath -ldflags="-s -w -X main.version=${version}" -o "dist/${binary}" .
+          checksum=$(shasum -a 256 "dist/${binary}" | awk '{print $1}')
+          printf '%s  %s\n' "$checksum" "$binary" > dist/checksums.txt
+          sed "s/__CHECKSUM__/${checksum}/" manifest.json > "dist/manifest-${GOOS}-${GOARCH}.json"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plugin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/plugin-${{ matrix.goos }}-${{ matrix.goarch }}
+            dist/checksums.txt
+            dist/manifest-${{ matrix.goos }}-${{ matrix.goarch }}.json
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+
+      - name: Prepare release assets
+        run: |
+          mkdir -p release
+          : > release/checksums.txt
+          for dir in artifacts/plugin-*; do
+            platform=$(basename "$dir" | sed 's/plugin-//')
+            cp "${dir}/plugin-${platform}" "release/plugin-${platform}"
+            cp "${dir}/manifest-${platform}.json" "release/manifest-${platform}.json"
+            cat "${dir}/checksums.txt" >> release/checksums.txt
+          done
+          sort -u -o release/checksums.txt release/checksums.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          files: |
+            release/plugin-linux-amd64
+            release/plugin-linux-arm64
+            release/plugin-darwin-arm64
+            release/plugin-freebsd-amd64
+            release/manifest-*.json
+            release/checksums.txt
+          generate_release_notes: true

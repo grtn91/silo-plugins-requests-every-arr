@@ -1,1 +1,8 @@
-* @grtn91
+# Every change needs the maintainer's review. The explicit entries keep the
+# sensitive paths owned even if the catch-all is ever narrowed.
+*                    @grtn91
+/.github/            @grtn91
+/go.mod              @grtn91
+/go.sum              @grtn91
+/manifest.json       @grtn91
+/SECURITY.md         @grtn91
