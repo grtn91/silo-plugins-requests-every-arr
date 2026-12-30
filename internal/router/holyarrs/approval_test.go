@@ -106,14 +106,8 @@ func TestValidateRejectsChoicesWithHolyArrsApproval(t *testing.T) {
 		"movie_pick_rules_chosen_by": "requester", "show_library_folder_chosen_by": "admin",
 	})
 	errs := c.FieldErrors()
-	if errs["movie_library_folder"] == "" || errs["movie_pick_rules_chosen_by"] == "" || errs["show_library_folder_chosen_by"] != "" {
+	if errs["movie_library_folder"] == "" || len(errs) != 1 {
 		t.Fatalf("field errors = %v", errs)
-	}
-	if errs := parse(t, map[string]any{"movie_pick_rules_chosen_by": "requester"}).FieldErrors(); len(errs) != 0 {
-		t.Fatalf("with Silo approval a requester chooser is fine, got %v", errs)
-	}
-	if errs := parse(t, map[string]any{"movie_pick_rules_chosen_by": "boss"}).FieldErrors(); errs["movie_pick_rules_chosen_by"] == "" {
-		t.Fatalf("an unknown chooser must be an error, got %v", errs)
 	}
 }
 

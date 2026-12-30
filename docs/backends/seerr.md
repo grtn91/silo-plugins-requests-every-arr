@@ -25,12 +25,14 @@ these plugin settings:
 
 ## API key requirement
 
-The API key (Settings → General in Seerr) **must belong to a Seerr admin /
-auto-approve user**. Silo is the sole approval authority; requests created via
-the API auto-approve and hand off to Seerr's Sonarr/Radarr immediately. A
-non-admin key would leave requests pending in Seerr (visible as `queued` in Silo
-that never advances). `TestConnection` (`GET /api/v1/auth/me`) surfaces an
-invalid key.
+Use a Seerr admin key for user mapping and explicit destinations. For Silo
+approval, the submitting account needs auto-approval. With mapped users,
+enable `require_mapped_user` to fail a request if mapping fails instead of
+submitting as the API key owner.
+
+For approval in Seerr, set `approval_mode` to `seerr` and `requester_mode`
+to `mapped`. Mapping is then mandatory. Existing users with auto-approval
+can still skip Seerr's queue. See [approval modes](../../README.md#approval-in-silo-or-in-the-backend).
 
 ## How requests map
 
@@ -111,42 +113,6 @@ others. The connection's **Movies** and **Series** sections name them:
   changing a route does not move a request already submitted to Seerr.
 - Seerr can reuse an id after a server is deleted. Check the connection and
   route selections whenever you replace a Radarr or Sonarr server in Seerr.
-
-## Who chooses the profile and folder
-
-By default every request gets the profile and folder set on the connection, or
-a routing rule's. Next to each of those four settings is a **chosen by** select
-(`radarr_profile_chosen_by`, `radarr_folder_chosen_by`,
-`sonarr_profile_chosen_by`, `sonarr_folder_chosen_by`):
-
-- **Admin (the setting above)**: nobody picks; the setting applies. This is the
-  default.
-- **Requester**: Silo's request dialog offers every quality profile (or root
-  folder) of the Radarr or Sonarr server the request would go to. An admin can
-  change the pick when approving.
-- **Admin on approval**: the admin picks when approving the request.
-
-A pick replaces the connection's setting and a routing rule's for that
-request. The setting itself stays the preselected value, and it applies when
-nobody picks: requests from a result card or the watchlist, requests approved
-automatically, and several requests approved at once. A routing rule can
-override who chooses, like any other select.
-
-- This needs a Silo server that supports request options (its
-  `GET /api/v2/requests/status` reports `request_options_supported`). An older
-  server ignores these selects.
-- Silo checks a pick against the lists the plugin reports, so a requester can
-  only send a profile or folder Seerr lists for that server. The plugin checks
-  it again when it submits.
-- With **Requester**, everyone who may request sees the choices, including
-  folder paths. Keep the folder on **Admin** or **Admin on approval** if paths
-  should stay private.
-- Silo offers the choice when it can name the one server a title goes to: a
-  single Seerr connection, or the server a routing rule sends the title's HD
-  copy to. Requests made from a card, and from a client that does not know
-  request options, use the connection's settings.
-- To let only some people choose, or to choose for them, use routing rules on
-  the requesting account instead.
 
 ## Download progress
 

@@ -45,16 +45,16 @@ func TestApprovalModeParsing(t *testing.T) {
 	}
 }
 
-func TestApprovalInSeerrRejectsRequesterChoosers(t *testing.T) {
-	errs := connWith(t, map[string]any{
+func TestApprovalInSeerrIgnoresLegacyFields(t *testing.T) {
+	conn := connWith(t, map[string]any{
 		"requester_mode": "mapped", "approval_mode": "seerr",
 		"radarr_profile_chosen_by": "requester", "sonarr_folder_chosen_by": "approver", "radarr_folder_chosen_by": "admin",
-	}).FieldErrors()
-	if errs["radarr_profile_chosen_by"] == "" || errs["sonarr_folder_chosen_by"] == "" || errs["radarr_folder_chosen_by"] != "" {
-		t.Fatalf("field errors = %v", errs)
+	})
+	if !conn.Mapped || !conn.ApprovalInSeerr || conn.AutoApprove {
+		t.Fatal("legacy settings changed requester mapping or approval")
 	}
-	if errs := connWith(t, map[string]any{"radarr_profile_chosen_by": "requester"}).FieldErrors(); len(errs) != 0 {
-		t.Fatalf("with Silo approval a requester chooser is fine, got %v", errs)
+	if errs := conn.FieldErrors(); len(errs) != 0 {
+		t.Fatalf("field errors = %v", errs)
 	}
 }
 

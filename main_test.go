@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -11,9 +12,6 @@ import (
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/dispatch"
 )
 
-// LoadWithChecksum runs the SDK's full manifest validation, requester
-// options included: each option's field must be a dynamic string select and
-// each chooser a static admin/requester/approver select.
 func loadManifest(t *testing.T) *pluginv1.PluginManifest {
 	t.Helper()
 	m, err := publicmanifest.LoadWithChecksum(manifestJSON, version)
@@ -74,7 +72,12 @@ func TestEveryOptionValueIsNonEmpty(t *testing.T) {
 	}
 }
 
-func TestRequesterOptionsAndChoosers(t *testing.T) {
+func TestAdminDestinationFields(t *testing.T) {
+	for _, key := range []string{"requester_options", "chooser_field", "_chosen_by"} {
+		if bytes.Contains(manifestJSON, []byte(key)) {
+			t.Errorf("manifest contains obsolete %q", key)
+		}
+	}
 	m := loadManifest(t)
 	want := map[string][]string{
 		"seerr":    {"radarr_profile_id", "radarr_root_folder", "sonarr_profile_id", "sonarr_root_folder"},
@@ -83,18 +86,11 @@ func TestRequesterOptionsAndChoosers(t *testing.T) {
 		"holyarrs": {"movie_pick_rules", "movie_library_folder", "show_pick_rules", "show_library_folder"},
 	}
 	for id, fields := range want {
-		c := capability(t, m, id)
-		var got []string
-		form := fieldsOf(c)
-		for _, o := range c.GetRequestRouter().GetRequesterOptions() {
-			got = append(got, o.GetField())
-			ch := form[o.GetChooserField()]
-			if ch == nil || ch.GetDefaultValue().GetStringValue() != "admin" {
-				t.Errorf("%s: chooser %q of %s must exist and default to admin", id, o.GetChooserField(), o.GetField())
+		form := fieldsOf(capability(t, m, id))
+		for _, key := range fields {
+			if !form[key].GetDynamicOptions() {
+				t.Errorf("%s.%s must load admin options", id, key)
 			}
-		}
-		if !slices.Equal(got, fields) {
-			t.Errorf("%s requester options = %v, want %v", id, got, fields)
 		}
 	}
 }

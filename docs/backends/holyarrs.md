@@ -10,11 +10,11 @@ No Seerr, Overseerr, Jellyseerr, Radarr, Sonarr or Jellyfin is involved.
 
 The plugin is a thin adapter:
 
-- **Silo** owns the user-facing request lifecycle and approval.
+- **Silo** owns the user-facing request lifecycle.
 - **HolyArrs** owns search, quality rules, downloads, imports, library and
   storage.
 - The plugin turns each approved Silo request into a HolyArrs request ("ask"),
-  approves it in HolyArrs when Silo has already approved it, and reports its
+  approves it when configured for Silo approval, and reports its
   state back to Silo.
 
 ```
@@ -29,15 +29,13 @@ Silo ──request_router.v1──▶ this plugin ──HTTP / X-Api-Key──�
    | Permission | Needed for |
    | --- | --- |
    | `ask` | submitting requests (always) |
-   | `approve` | approving requests in HolyArrs (when *Approve requests in HolyArrs* is on, the default) |
+   | `approve` | approving requests when `approval_mode` is `silo` (the default) |
    | `ask_four_k` | 4K requests (when *This HolyArrs handles 4K requests* is on) |
-   | `manage_library` | optional: listing Pick rules for the Pick rules selects |
+   | `manage_library` | optional for listing Pick rules and Library folders |
 
-   `auto_approve` / `auto_approve_four_k` are optional: with them HolyArrs
-   approves the request itself while creating it, saving one call — but then
-   HolyArrs uses its default Pick rules, so leave `auto_approve` off if you
-   choose Pick rules below. Leave `settings` and admin rights off; the plugin
-   does not use them.
+   Leave `auto_approve` and `auto_approve_four_k` off so HolyArrs does not
+   bypass its queue or apply its own defaults before the plugin can approve.
+   Leave `settings` and admin rights off.
 
 2. **API key.** As that account, create an API key with the **read** and
    **write** scopes only. Scopes limit which routes a key reaches; the
@@ -52,13 +50,15 @@ Silo ──request_router.v1──▶ this plugin ──HTTP / X-Api-Key──�
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `auto_approve` | switch | on | Approve the HolyArrs request when HolyArrs leaves it waiting. Silo has already approved it, so Silo stays the approval authority. Off: HolyArrs admins decide. |
+| `approval_mode` | select | `silo` | With `silo`, the plugin approves pending asks. With `holyarrs`, HolyArrs admins decide. |
 | `supports_4k` | switch | off | Send 2160p requests to this connection. Off: 4K is never sent here, and never downgraded to HD. |
 | `hd_quality` | select | `standard` | The HolyArrs quality line HD (1080p) requests are asked in. |
 | `fourk_quality` | select | `4k` | The HolyArrs quality line 4K (2160p) requests are asked in. Only lines HolyArrs keeps as a copy of their own (4K, or an owner line marked so) are offered. |
 | `movie_pick_rules` | select | `default` | The HolyArrs Pick rules (quality profile) HD movie requests are approved with. `default` keeps HolyArrs' request settings. |
 | `show_pick_rules` | select | `default` | The same for HD series requests. |
+| `movie_library_folder`, `show_library_folder` | select | `default` | Destination for new HD movies and series. The default uses HolyArrs settings or storage groups. |
 
+Leave Pick rules and Library folders at their defaults for approval in HolyArrs.
 ### Pick rules (quality profiles)
 
 The two Pick rules selects list HolyArrs' Pick rules for movies and for
@@ -68,7 +68,7 @@ sends the choice as `pick_rules_id` when it approves an HD request. Because of
 how HolyArrs approves:
 
 - It applies only when **the plugin** approves the request, so
-  `auto_approve` must be on and the HolyArrs account must **not** have the
+  `approval_mode` must be `silo` and the HolyArrs account must **not** have the
   `auto_approve` permission (HolyArrs' own auto-approval uses its defaults).
   Save and **Test** refuse such configurations; an owner key gets a warning.
 - **4K requests always use HolyArrs' 4K Pick rules**; HolyArrs ignores a
@@ -138,12 +138,11 @@ After creating the ask the plugin looks at its state:
 
 - **approved / available** (HolyArrs auto-approved it, or it joined an
   approved ask): nothing more to do.
-- **asked** and `auto_approve` on: the plugin calls
-  `POST /api/v1/asks/{id}/approve` with `{}`, so HolyArrs uses its own
-  library folder and pick-rule defaults. If approval fails (HolyArrs says to
-  approve again when its metadata server was slow), the target stays queued
-  with its id and the plugin retries on the next status check.
-- **asked** and `auto_approve` off: stays waiting for a HolyArrs admin.
+- **asked** with Silo approval. The plugin calls
+  `POST /api/v1/asks/{id}/approve` with the configured HD Pick rules and
+  Library folder, or an empty body for 4K. If approval fails transiently,
+  the plugin records the original settings in the target ID for retry.
+- **asked** with HolyArrs approval. The request waits for a HolyArrs admin.
 
 A turned-down ask is never approved: HolyArrs' approve route would re-approve
 it and overrule the refusal. A 409 on approve means someone else decided
@@ -258,21 +257,18 @@ turned-down ask, and read at most 2,000 asks.
   HolyArrs' per-person attribution (`via_plugin`, `X-Holyarrs-For-User`) is
   only available to plugins HolyArrs itself runs, with tokens it issues in
   memory; an outside service cannot use it.
-- **No library folder choice, and no Pick rules choice for 4K.** HolyArrs
-  ignores per-request Pick rules for 4K asks and in its own auto-approval
-  (see *Pick rules* above); folders are left to HolyArrs' request settings.
+- **4K placement.** HolyArrs uses its own 4K Pick rules and folder.
 - **Titles HolyArrs already manages without an ask.** When HolyArrs has the
   title in its library and is getting it, but no request tracks it, there is
   no id to poll. The target stays queued without an id; Silo's library
   presence check completes it once the media reaches Silo's library.
 - **A HolyArrs request that another HolyArrs user made is joined.** When
-  `auto_approve` is on and that request is still waiting, the plugin approves
+  Silo handles approval and that request is still waiting, the plugin approves
   it, because Silo approved the same title and quality, unless it asks for more
   than Silo's request does.
-- **Owner keys.** With `auto_approve` off, the HolyArrs owner's requests are
-  still approved by HolyArrs when its *owner auto-approve* setting is on. Use a
-  dedicated account. **Test** flags other accounts holding `auto_approve`
-  while the plugin's `auto_approve` is off.
+- **Owner keys.** HolyArrs can automatically approve owner requests. For
+  approval in HolyArrs, the plugin rejects owner keys and accounts with
+  `auto_approve`. Use a dedicated account.
 
 ## Build and test
 

@@ -10,7 +10,7 @@ import (
 
 // A target's external id records what Fulfill decided, because Silo polls
 // CheckStatus with the connection's saved config: without a route's
-// overrides and without the requester's or approver's picks. CheckStatus must
+// overrides. CheckStatus must
 // therefore never decide approval from the config it is handed.
 //
 //   - "<ask id>": nothing is left for the plugin to do. The ask was approved,

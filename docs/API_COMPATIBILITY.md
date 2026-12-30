@@ -8,31 +8,26 @@ API documentation is incomplete.
 
 | Component | Version / commit |
 | --- | --- |
-| Silo Plugin SDK | `v0.40.0` plus the requester-options commits, from the fork branch `grtn91/requester-options-v0.40` (`9b38d3d`), pinned with a `replace` in `go.mod` until upstream releases it |
-| Silo Server (host behaviour) | branch `grtn91/request-requester-options` (`e7ef0913f`) for request options; routing keys from the same branch |
+| Silo Plugin SDK | [v0.44.0](https://github.com/Silo-Server/silo-plugin-sdk/blob/v0.44.0/proto/silo/plugin/v1/request_router.proto) |
+| Silo Server (source review) | [v0.24.1](https://github.com/Silo-Server/silo-server/tree/v0.24.1/internal/requests) |
 | HolyArrs | 1.3.27 (`e1ad12bd`); Library folders and storage groups checked against `grtn91/feat/1535-priority-based-storage-allocation` (`b03e9ed5`) |
-| Seerr backend code | silo-plugins-requests-seerr `b03bceb` (profile, folder and choosers) |
+| Seerr backend code | silo-plugins-requests-seerr `b03bceb` (profiles and folders) |
 | Radarr/Sonarr backend code | silo-plugins-requests-arr `697ae8a` (v0.1.12) |
 | HolyArrs backend code | silo-plugins-requests-holyarrs `91e1b65` |
 
-## Silo request options
+## Request and approval inputs
 
-The plugin declares `request_router.requester_options` (SDK fork; see above).
-Silo offers each listed field's `ListConfigOptions` choices to the requester
-or the approving admin, as the field's "chosen by" select says, and writes the
-pick into `RouterConnection.config[field]` before `Fulfill`. The plugin reads
-its config as always. Older Silo hosts ignore the declaration (or refuse a bare
-binary that carries it; see the SDK's `docs/compatibility.md`).
+The SDK's `FulfillRequest` carries a request descriptor (including requester
+identity and seasons), quality tiers and resolved connections. The server's
+`CreateRequestInput` and `Service.Approve` have no input for backend options.
+`ListConfigOptions` supplies the admin configuration form. Only the host can
+offer choices and authorize them before fulfillment.
 
-| Capability | Fields | Chooser selects |
-| --- | --- | --- |
-| `seerr` | `radarr_profile_id`, `radarr_root_folder`, `sonarr_profile_id`, `sonarr_root_folder` | `radarr_profile_chosen_by`, `radarr_folder_chosen_by`, `sonarr_profile_chosen_by`, `sonarr_folder_chosen_by` |
-| `radarr`, `sonarr` | `quality_profile_id`, `root_folder` | `quality_profile_chosen_by`, `root_folder_chosen_by` |
-| `holyarrs` | `movie_pick_rules`, `movie_library_folder`, `show_pick_rules`, `show_library_folder` | `*_chosen_by` of each |
-
-Every choice a field lists is open to every requester. With approval in Seerr
-or HolyArrs, the chooser selects must stay on Admin (Validate refuses
-anything else): those backends' own admins pick there.
+In `internal/requests/routing.go`, Silo matches rules against the requesting
+account and other conditions, then overlays admin overrides on the saved
+connection for each tier. These overrides reach the plugin through
+`RouterConnection.config`. See the [upgrade notes](../README.md#upgrading-from-a-build-with-personal-choices)
+for legacy configuration and source recovery.
 
 ## Radarr / Sonarr (`radarr`, `sonarr`)
 
@@ -46,10 +41,8 @@ Validate. Silo routing sets and reads `service_kind`, `is_default`,
 `is_default_4k`, `is_4k`, `anime_enabled` and `anime_*`
 (`silo-server/internal/requests/routing.go`), so those keys keep their names.
 
-`quality_profile_id` is a string property (a requester option must be); the
-plugin also reads the number older configs stored. A profile or folder picked
-by a requester or approver is checked against `/qualityprofile` or
-`/rootfolder` before the add; a stale pick fails that target.
+The admin select stores `quality_profile_id` as a string. The plugin also
+reads numeric IDs from older configurations.
 
 ## Seerr (`seerr`)
 
@@ -167,8 +160,7 @@ Look-only folders take no new titles and are not offered. `storage_group`
 ### `POST /api/v1/asks/{id}/approve`
 
 Body `{}`, or `{"pick_rules_id": n, "library_folder_id": n}` with what the
-connection (or the requester or approver, through Silo request options)
-picked, for HD asks only. `library_folder_id` 0 is left out, so HolyArrs
+connection or route specifies for HD asks only. `library_folder_id` 0 is left out, so HolyArrs
 uses its request settings, or its storage groups when they are on. HolyArrs
 puts a 4K ask in a supplied folder ahead of its 4K folder (`fourKPlace`), so
 4K asks, and asks in the line the connection uses for 4K, are approved with
@@ -192,7 +184,7 @@ first and puts the ask back to `asked` when adding fails, so an approved ask
 that is still `adding` is not taken as settled.
 
 Retries: Silo's status poll sends the connection's saved config, without
-route overrides or request picks (`silo-server/internal/requests/service.go`,
+route overrides (`silo-server/internal/requests/service.go`,
 CheckStatus `Config: in.PluginConfig`). Fulfill therefore records an approval
 it could not settle in the target's external id,
 `<ask id>~a<pick rules id>.<library folder id>.<h|k>.<quality line>`; a plain

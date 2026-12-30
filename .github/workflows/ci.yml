@@ -24,12 +24,6 @@ jobs:
         with:
           go-version: '1.26'
 
-      - name: Configure module resolution
-        # Only the SDK fork that go.mod's replace points at is fetched
-        # directly and kept out of the checksum database; every other module
-        # goes through the Go proxy and is verified against sum.golang.org.
-        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
-
       - name: Reject committed local module replaces
         run: |
           if grep -Eq '=>\s*(\.|/)' go.mod; then
@@ -99,12 +93,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
-
-      - name: Configure module resolution
-        # Only the SDK fork that go.mod's replace points at is fetched
-        # directly and kept out of the checksum database; every other module
-        # goes through the Go proxy and is verified against sum.golang.org.
-        run: go env -w GOPRIVATE='github.com/grtn91/silo-plugin-sdk'
 
       - name: Build plugin binary
         env:
