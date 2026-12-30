@@ -116,11 +116,7 @@ func (s *Server) Fulfill(ctx context.Context, req *pluginv1.FulfillRequest) (*pl
 	var targets []*pluginv1.FulfillmentTarget
 	for _, pt := range planned {
 		resolved := arr.ResolveInstance(pt)
-		err := checkPicks(ctx, pt, resolved)
-		var result arr.FulfillmentResult
-		if err == nil {
-			result, err = submit(ctx, r, resolved)
-		}
+		result, err := submit(ctx, r, resolved)
 		t := &pluginv1.FulfillmentTarget{
 			Quality:      pt.Quality,
 			ConnectionId: resolved.ID,
@@ -338,9 +334,6 @@ func (s *Server) Validate(ctx context.Context, req *pluginv1.ValidateRequest) (*
 		if policy := arr.StringOption(in.Options, "monitor", ""); policy != "" && !arr.IsSeriesMonitorPolicy(policy) {
 			fieldErrors["monitor"] = fmt.Sprintf("unknown monitor policy %q", policy)
 		}
-	}
-	for field, message := range chooserErrors(req.GetConnection()) {
-		fieldErrors[field] = message
 	}
 	// The capability fixes the kind; a saved service_kind that says otherwise
 	// would make Silo route the other media type here.

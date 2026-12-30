@@ -16,7 +16,9 @@ import (
 // precedence over the connection's monitor policy.
 func TestFulfillSeriesSendsRequestedSeasons(t *testing.T) {
 	var posted struct {
-		Seasons []struct {
+		ProfileID  int    `json:"qualityProfileId"`
+		RootFolder string `json:"rootFolderPath"`
+		Seasons    []struct {
 			SeasonNumber int  `json:"seasonNumber"`
 			Monitored    bool `json:"monitored"`
 		} `json:"seasons"`
@@ -43,12 +45,13 @@ func TestFulfillSeriesSendsRequestedSeasons(t *testing.T) {
 	cfg, err := structpb.NewStruct(map[string]any{
 		"service_kind": "sonarr", "is_default": true, "root_folder": "/tv",
 		"quality_profile_id": float64(1), "monitor": "all",
+		"quality_profile_chosen_by": "approver", "root_folder_chosen_by": "requester",
 	})
 	if err != nil {
 		t.Fatalf("structpb: %v", err)
 	}
-	resp, err := New().Fulfill(context.Background(), &pluginv1.FulfillRequest{
-		CapabilityId: "arr",
+	resp, err := NewSonarr().Fulfill(context.Background(), &pluginv1.FulfillRequest{
+		CapabilityId: "sonarr",
 		Request: &pluginv1.RequestDescriptor{
 			MediaType:   "series",
 			ExternalIds: map[string]string{"tvdb": "76107"},
@@ -63,6 +66,9 @@ func TestFulfillSeriesSendsRequestedSeasons(t *testing.T) {
 	}
 	if len(resp.GetTargets()) != 1 || resp.GetTargets()[0].GetStatus() != "queued" {
 		t.Fatalf("targets = %+v msg=%q, want one queued target", resp.GetTargets(), resp.GetMessage())
+	}
+	if posted.ProfileID != 1 || posted.RootFolder != "/tv" {
+		t.Fatalf("legacy settings changed the destination: %+v", posted)
 	}
 	var monitored []int
 	for _, s := range posted.Seasons {

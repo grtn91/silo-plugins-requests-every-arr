@@ -44,27 +44,13 @@ func TestFixedKindRouterIgnoresSavedKind(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsUnknownChooser(t *testing.T) {
-	resp, _ := NewRadarr().Validate(context.Background(), &pluginv1.ValidateRequest{
-		Connection: sibConn("c1", map[string]any{"quality_profile_chosen_by": "boss", "root_folder_chosen_by": "requester"}),
-	})
-	if resp.GetFieldErrors()["quality_profile_chosen_by"] == "" || resp.GetFieldErrors()["root_folder_chosen_by"] != "" {
-		t.Fatalf("field errors = %v", resp.GetFieldErrors())
-	}
-}
-
-// pickServer is a Radarr with profiles 1 and 2 and the folders /movies and
-// /4k. It records the add body.
-func pickServer(t *testing.T) (*httptest.Server, func() map[string]any) {
+// movieServer records the Radarr add body and rejects profile and folder probes.
+func movieServer(t *testing.T) (*httptest.Server, func() map[string]any) {
 	t.Helper()
 	var mu sync.Mutex
 	var added map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v3/qualityprofile":
-			_, _ = w.Write([]byte(`[{"id":1,"name":"HD"},{"id":2,"name":"UHD"}]`))
-		case "/api/v3/rootfolder":
-			_, _ = w.Write([]byte(`[{"path":"/movies","accessible":true},{"path":"/4k","accessible":true}]`))
 		case "/api/v3/movie/lookup/tmdb":
 			_, _ = w.Write([]byte(`{"title":"X","tmdbId":42,"titleSlug":"x"}`))
 		case "/api/v3/movie":
@@ -107,10 +93,8 @@ func fulfillMovie(t *testing.T, srv *httptest.Server, cfg map[string]any, anime 
 	return resp.GetTargets()[0]
 }
 
-func TestFulfillSendsRequesterPicks(t *testing.T) {
-	srv, added := pickServer(t)
-	// Silo writes the requester's picks over the saved values; the string
-	// profile id is what a dynamic select stores.
+func TestFulfillUsesConfiguredDestinationDespiteLegacyFields(t *testing.T) {
+	srv, added := movieServer(t)
 	tgt := fulfillMovie(t, srv, map[string]any{
 		"quality_profile_chosen_by": "requester", "quality_profile_id": "2",
 		"root_folder_chosen_by": "approver", "root_folder": "/4k",
@@ -124,35 +108,18 @@ func TestFulfillSendsRequesterPicks(t *testing.T) {
 	}
 }
 
-func TestFulfillFailsTargetOnStalePick(t *testing.T) {
-	srv, added := pickServer(t)
-	tgt := fulfillMovie(t, srv, map[string]any{"root_folder_chosen_by": "requester", "root_folder": "/gone"}, false)
-	if tgt.GetStatus() != "failed" || !strings.Contains(tgt.GetMessage(), "/gone") {
-		t.Fatalf("target = %+v, want failed naming /gone", tgt)
-	}
-	if added() != nil {
-		t.Fatal("a stale pick must not add the movie")
-	}
-	tgt = fulfillMovie(t, srv, map[string]any{"quality_profile_chosen_by": "approver", "quality_profile_id": "9"}, false)
-	if tgt.GetStatus() != "failed" || !strings.Contains(tgt.GetMessage(), "quality profile") {
-		t.Fatalf("target = %+v, want failed for the profile", tgt)
-	}
-}
-
 func TestFulfillAdminSavedValuesAreNotRechecked(t *testing.T) {
-	srv, added := pickServer(t)
-	// Chooser admin: the saved folder is sent as is, even if the server does
-	// not list it (arr itself is the judge, as before).
+	srv, added := movieServer(t)
 	tgt := fulfillMovie(t, srv, map[string]any{"root_folder": "/elsewhere"}, false)
 	if tgt.GetStatus() != "queued" || added()["rootFolderPath"] != "/elsewhere" {
 		t.Fatalf("target = %+v body = %v", tgt, added())
 	}
 }
 
-func TestFulfillAnimeOverrideWinsOverPick(t *testing.T) {
-	srv, added := pickServer(t)
+func TestFulfillAnimeOverrideWinsOverDefault(t *testing.T) {
+	srv, added := movieServer(t)
 	tgt := fulfillMovie(t, srv, map[string]any{
-		"root_folder_chosen_by": "requester", "root_folder": "/gone",
+		"root_folder":   "/gone",
 		"anime_enabled": true, "anime_root_folder": "/anime",
 	}, true)
 	if tgt.GetStatus() != "queued" || added()["rootFolderPath"] != "/anime" {

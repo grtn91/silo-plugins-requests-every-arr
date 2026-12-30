@@ -9,7 +9,6 @@ import (
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 
-	"github.com/grtn91/silo-plugins-requests-every-arr/internal/chooser"
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/seerr"
 )
 
@@ -23,13 +22,6 @@ const (
 	approvalSilo  = "silo"
 	approvalSeerr = "seerr"
 )
-
-// chooserFields are the "chosen by" selects of the settings a requester or an
-// approving admin may pick for one request (Silo requester options).
-var chooserFields = []string{
-	"radarr_profile_chosen_by", "radarr_folder_chosen_by",
-	"sonarr_profile_chosen_by", "sonarr_folder_chosen_by",
-}
 
 // Destination config keys. For each media type they name the Seerr
 // Radarr/Sonarr server a request goes to, and the quality profile and root
@@ -136,9 +128,6 @@ type Connection struct {
 	// fails the request rather than fall back to the (auto-approving) admin.
 	ApprovalInSeerr bool
 
-	// choosers holds the raw "chosen by" selects; fieldErrs config values
-	// that are present but malformed.
-	choosers  map[string]any
 	fieldErrs map[string]string
 
 	// Destination holds the raw destination values, keyed by config key.
@@ -155,7 +144,6 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 		APIKey:      c.GetApiKey(),
 		Destination: map[string]any{},
 		AutoApprove: true,
-		choosers:    map[string]any{},
 		fieldErrs:   map[string]string{},
 	}
 	if cfg := c.GetConfig(); cfg != nil {
@@ -167,11 +155,6 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 		conn.ApprovalInSeerr = approvalInSeerr(m, conn.fieldErrs)
 		conn.AutoApprove = !conn.ApprovalInSeerr
 		conn.Supports4K, _ = m[keySupports4K].(bool)
-		for _, f := range chooserFields {
-			if v, ok := m[f]; ok {
-				conn.choosers[f] = v
-			}
-		}
 		for _, f := range services {
 			for _, key := range f.keys() {
 				if v, ok := m[key]; ok {
@@ -209,24 +192,15 @@ func approvalInSeerr(m map[string]any, errs map[string]string) bool {
 
 // FieldErrors checks the approval settings on their own: a known approval
 // mode, approval in Seerr only with mapped requesters (requests sent as the
-// API key's admin are approved at once), and "chosen by" selects that leave
-// nothing to Silo's requesters or approvers when Seerr approves.
+// API key's admin are approved at once).
 func (c Connection) FieldErrors() map[string]string {
 	out := map[string]string{}
 	maps.Copy(out, c.fieldErrs)
-	maps.Copy(out, chooser.FieldErrors(c.choosers, chooserFields...))
 	if !c.ApprovalInSeerr {
 		return out
 	}
 	if !c.Mapped {
 		out[keyApprovalMode] = "approval in Seerr needs requester mode Mapped: requests sent as the API key's admin are approved at once"
-	}
-	for field, msg := range chooser.RequireAdmin(c.choosers,
-		"with approval in Seerr, Seerr's admins pick this in Seerr; set it to Admin or set approval to Silo",
-		chooserFields...) {
-		if _, bad := out[field]; !bad {
-			out[field] = msg
-		}
 	}
 	return out
 }

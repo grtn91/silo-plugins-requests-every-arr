@@ -8,7 +8,7 @@ capabilities, served by one binary. In Silo's request settings each one is a
 server type of its own, so you can mix backends and route between them with
 Silo's request routes:
 
-| Capability | Backend | Seasons | Download progress | Approval | Requester / approver can pick |
+| Capability | Backend | Seasons | Download progress | Approval | Admin connection defaults |
 | --- | --- | --- | --- | --- | --- |
 | `seerr` | Seerr | whole series | yes | Silo **or Seerr** | quality profile, root folder |
 | `radarr` | Radarr | – | yes | Silo | quality profile, root folder |
@@ -22,44 +22,42 @@ It replaces three plugins whose code it carries:
 Each backend keeps its behaviour; see [docs/backends](docs/backends) for the
 details of each.
 
-## Requirements
+## Request settings
 
-- A Silo server that supports **request options** to let requesters or
-  approvers pick. Today that is the `grtn91/request-requester-options` branch
-  of silo-server. Older servers run the plugin with every setting chosen by
-  the admin.
-- The plugin builds against the Silo Plugin SDK v0.40.0 plus the
-  requester-options change, pinned from the fork
-  `github.com/grtn91/silo-plugin-sdk` (see `go.mod`). This switches to an
-  upstream release once one includes it.
+Every Arr builds against the official Silo Plugin SDK v0.44.0. The host
+contract was checked against Silo Server v0.24.1. Users request titles in
+Silo under their usual permissions. Silo controls HD and 4K tiers, season
+selection where supported, and who may approve requests.
 
-## Who picks the quality profile and folder
+Admins set profiles and folders on each connection. To give specific users
+different defaults, create a Silo request route matching their accounts and
+override the destination settings for the appropriate tier. For example, a
+movie route can send HD requests from one account to a different Radarr root
+folder. Silo has no per-request profile or folder controls at submission or
+approval. For manual decisions in Seerr or HolyArrs, use backend approval.
 
-Each pickable setting has a **"… is chosen by"** select:
+HolyArrs applies the configured Pick rules and Library folder only to HD
+requests approved through Silo. For 4K, HolyArrs uses its own rules and
+folder.
 
-| Choice | Effect |
-| --- | --- |
-| **Admin** (default) | The setting saved on the server always applies. |
-| **Requester** | The person requesting picks from the server's choices; an admin can change the pick when approving. |
-| **Admin on approval** | The admin picks when approving. |
+## Upgrading from a build with personal choices
 
-The saved setting stays the preselected value and applies whenever nobody
-picks, such as for requests approved automatically or in bulk. Silo writes the
-pick into the connection's config for that one request; the plugin checks it
-against the backend again before sending it:
+Review connection defaults and route overrides before enabling requests.
+The plugin ignores old `*_chosen_by` settings, including in routes. Remove
+those keys when editing saved configuration. Keep the actual profiles,
+folders, Pick rules, requester mapping and approval settings. Check pending
+requests before approval because earlier personal selections cannot be
+replayed by released Silo. Existing HolyArrs approval retries retain the
+settings already recorded in their target IDs.
 
-- **Radarr/Sonarr:** a picked profile or folder that no longer exists fails
-  that target with a clear message. An anime override (`anime_quality_profile_id`,
-  `anime_root_folder`) still wins for anime titles.
-- **Seerr:** the existing server, profile and folder checks apply.
-- **HolyArrs:** Pick rules and the Library folder apply to HD requests only.
-  A 4K request is approved without either, so HolyArrs uses its 4K Pick rules
-  and places the 4K copy by its own 4K settings. (HolyArrs would put a 4K copy
-  in a folder sent with the approval ahead of its 4K folder, so the plugin
-  never sends one for 4K.)
+To recover the previous source, including its tests, manifest and SDK pin,
+run this from a clone with the repository history. It creates a separate
+worktree for reference. That implementation requires the experimental SDK
+and host to offer personal choices.
 
-Every choice a server lists is open to every requester. Leave a setting on
-Admin when not all of its choices should be.
+```sh
+git worktree add --detach ../every-arr-legacy cedf27e1f5332c4f89d77855e7ba2e39df40c5ed
+```
 
 ## Approval in Silo or in the backend
 
@@ -70,9 +68,8 @@ Seerr and HolyArrs have their own approval queues. The **Approval** setting
 | --- | --- | --- |
 | Who approves | Silo's admins | the backend's admins |
 | What the backend receives | an approved request | a pending request |
-| Profile / folder | from the connection, or picked by requester or approver | picked by the backend's admin in the backend |
+| Profile / folder | from the connection or route | picked by the backend's admin in the backend |
 | Silo shows while pending | – | "Awaiting approval" |
-| "Chosen by" selects | any | must be Admin |
 
 **Seerr, in Seerr:** needs *Attribute requests to* = *Map to Silo users*.
 Mapped users are created with the REQUEST permission only, so their requests
@@ -96,11 +93,10 @@ chosen Pick rules and Library folder. With HolyArrs storage groups on and the
 folder left on *HolyArrs default*, the groups place the title. A *manual*
 group leaves the folder to a person: the target stays queued and says so.
 Approve that request in HolyArrs, picking the folder there. Picking a folder
-for the connection, or letting the approver pick one, helps later requests,
-not one already waiting.
+on the connection affects future requests only.
 
 The approval is decided when Silo hands the request over, with that
-request's route overrides and picks. If it does not go through (HolyArrs was
+request's route overrides. If it does not go through (HolyArrs was
 slow, or rolled it back), the target's id records what is still owed, and the
 next status check retries exactly that approval, after checking the HolyArrs
 request is still for the same title and quality. Status checks never approve
@@ -133,17 +129,14 @@ Radarr/Sonarr keys (`service_kind`, `is_default`, `is_4k`, `is_default_4k`,
 `anime_*`), so they must not change.
 
 - **seerr:** `supports_4k`, `requester_mode`, `approval_mode`,
-  `require_mapped_user`, `{radarr,sonarr}[_4k]_{server_id,profile_id,root_folder}`,
-  `{radarr,sonarr}_{profile,folder}_chosen_by`.
+  `require_mapped_user`, `{radarr,sonarr}[_4k]_{server_id,profile_id,root_folder}`.
 - **radarr / sonarr:** `service_kind` (fixed), `root_folder`,
   `quality_profile_id`, `tags`, `is_default`, `is_4k`, `is_default_4k`,
   `search_on_add`, `minimum_availability` (Radarr), `monitor`, `series_type`,
   `season_folder`, `metadata_language` (Sonarr), `anime_enabled`,
-  `anime_root_folder`, `anime_quality_profile_id`, `anime_tags`,
-  `quality_profile_chosen_by`, `root_folder_chosen_by`.
+  `anime_root_folder`, `anime_quality_profile_id`, `anime_tags`.
 - **holyarrs:** `approval_mode`, `supports_4k`, `hd_quality`, `fourk_quality`,
-  `{movie,show}_pick_rules`, `{movie,show}_library_folder`, and their
-  `_chosen_by` selects.
+  `{movie,show}_pick_rules`, `{movie,show}_library_folder`.
 
 `approval_mode` is the only approval setting; when it is absent, approval is
 in Silo. The older plugins' `auto_approve` switch is not read.
@@ -171,8 +164,6 @@ GOWORK=off go build ./...
 GOWORK=off go test -race ./...
 ```
 
-`GOPRIVATE` must cover `github.com/grtn91/silo-plugin-sdk`, the SDK fork that
-go.mod's replace points at; every other module comes through the Go proxy.
 Releases run from a `v*` tag or a manual dispatch of
 the Release workflow, which builds linux/amd64, linux/arm64, darwin/arm64 and
 freebsd/amd64 and publishes the binaries, per-platform manifests and

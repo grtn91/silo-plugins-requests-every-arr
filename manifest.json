@@ -6,8 +6,8 @@
   "presentation": {
     "display_name": "Every *arr Requests",
     "summary": "Send Silo requests to Seerr, Radarr, Sonarr or HolyArrs from one plugin.",
-    "description_markdown": "One request plugin for every backend Silo users run: **Seerr** (Overseerr/Jellyseerr), **Radarr**, **Sonarr** and **HolyArrs**. Each is its own server type in Silo's request settings, so you can mix them and route between them with Silo's request routes.\n\n- Quality profile and folder can be left to the **requester** or to the **admin on approval** (Silo request options).\n- Seerr and HolyArrs requests can be approved **in Silo** or wait for approval **in Seerr / HolyArrs**.\n- Download progress for Seerr, Radarr and Sonarr; season requests for Sonarr and HolyArrs.",
-    "setup_markdown": "Install the plugin, then add request servers in Silo's request settings and pick the server type: Seerr, Radarr, Sonarr or HolyArrs. Enter the base URL and API key, test the connection to load profiles and folders, and choose who picks the quality profile and folder. See the README for each backend's account permissions.",
+    "description_markdown": "One request plugin for every backend Silo users run: **Seerr** (Overseerr/Jellyseerr), **Radarr**, **Sonarr** and **HolyArrs**. Each is its own server type in Silo's request settings, so you can mix them and route between them with Silo's request routes.\n\n- Admins set profiles and folders on connections and can override them in routing rules.\n- Seerr and HolyArrs requests can be approved **in Silo** or wait for approval **in Seerr / HolyArrs**.\n- Download progress for Seerr, Radarr and Sonarr; season requests for Sonarr and HolyArrs.",
+    "setup_markdown": "Install the plugin, then add request servers in Silo's request settings and pick the server type: Seerr, Radarr, Sonarr or HolyArrs. Enter the base URL and API key, test the connection to load profiles and folders, and set the connection defaults. See the README for each backend's account permissions.",
     "homepage_url": "https://github.com/grtn91/silo-plugins-requests-every-arr",
     "source_url": "https://github.com/grtn91/silo-plugins-requests-every-arr",
     "support_url": "https://github.com/grtn91/silo-plugins-requests-every-arr/issues",
@@ -42,39 +42,13 @@
       "display_name": "Seerr",
       "description": "Fulfill requests through Seerr (Overseerr/Jellyseerr).",
       "request_router": {
-        "reports_download_progress": true,
-        "requester_options": [
-          {
-            "field": "radarr_profile_id",
-            "media_type": "movie",
-            "label": "Quality profile",
-            "chooser_field": "radarr_profile_chosen_by"
-          },
-          {
-            "field": "radarr_root_folder",
-            "media_type": "movie",
-            "label": "Folder",
-            "chooser_field": "radarr_folder_chosen_by"
-          },
-          {
-            "field": "sonarr_profile_id",
-            "media_type": "series",
-            "label": "Quality profile",
-            "chooser_field": "sonarr_profile_chosen_by"
-          },
-          {
-            "field": "sonarr_root_folder",
-            "media_type": "series",
-            "label": "Folder",
-            "chooser_field": "sonarr_folder_chosen_by"
-          }
-        ]
+        "reports_download_progress": true
       },
       "config_schema": [
         {
           "key": "connection",
           "title": "Seerr",
-          "json_schema": "{\"type\":\"object\",\"properties\":{\"requester_mode\":{\"type\":\"string\"},\"require_mapped_user\":{\"type\":\"boolean\"},\"radarr_server_id\":{\"type\":\"string\"},\"radarr_profile_id\":{\"type\":\"string\"},\"radarr_root_folder\":{\"type\":\"string\"},\"sonarr_server_id\":{\"type\":\"string\"},\"sonarr_profile_id\":{\"type\":\"string\"},\"sonarr_root_folder\":{\"type\":\"string\"},\"radarr_profile_chosen_by\":{\"type\":\"string\"},\"radarr_folder_chosen_by\":{\"type\":\"string\"},\"sonarr_profile_chosen_by\":{\"type\":\"string\"},\"sonarr_folder_chosen_by\":{\"type\":\"string\"},\"supports_4k\":{\"type\":\"boolean\"},\"radarr_4k_server_id\":{\"type\":\"string\"},\"radarr_4k_profile_id\":{\"type\":\"string\"},\"radarr_4k_root_folder\":{\"type\":\"string\"},\"sonarr_4k_server_id\":{\"type\":\"string\"},\"sonarr_4k_profile_id\":{\"type\":\"string\"},\"sonarr_4k_root_folder\":{\"type\":\"string\"},\"approval_mode\":{\"type\":\"string\",\"enum\":[\"silo\",\"seerr\"]}}}",
+          "json_schema": "{\"type\":\"object\",\"properties\":{\"requester_mode\":{\"type\":\"string\"},\"require_mapped_user\":{\"type\":\"boolean\"},\"radarr_server_id\":{\"type\":\"string\"},\"radarr_profile_id\":{\"type\":\"string\"},\"radarr_root_folder\":{\"type\":\"string\"},\"sonarr_server_id\":{\"type\":\"string\"},\"sonarr_profile_id\":{\"type\":\"string\"},\"sonarr_root_folder\":{\"type\":\"string\"},\"supports_4k\":{\"type\":\"boolean\"},\"radarr_4k_server_id\":{\"type\":\"string\"},\"radarr_4k_profile_id\":{\"type\":\"string\"},\"radarr_4k_root_folder\":{\"type\":\"string\"},\"sonarr_4k_server_id\":{\"type\":\"string\"},\"sonarr_4k_profile_id\":{\"type\":\"string\"},\"sonarr_4k_root_folder\":{\"type\":\"string\"},\"approval_mode\":{\"type\":\"string\",\"enum\":[\"silo\",\"seerr\"]}}}",
           "admin_form": {
             "submit_label": "Save connection",
             "fields": [
@@ -163,35 +137,6 @@
                 ]
               },
               {
-                "key": "radarr_profile_chosen_by",
-                "label": "Movie quality profile is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the quality profile of a movie request. Admin: always the quality profile above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The quality profile above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
-                  }
-                ]
-              },
-              {
                 "key": "radarr_root_folder",
                 "label": "Radarr root folder (movies)",
                 "control": "ADMIN_FORM_CONTROL_SELECT",
@@ -202,35 +147,6 @@
                   {
                     "value": "default",
                     "label": "Seerr default"
-                  }
-                ]
-              },
-              {
-                "key": "radarr_folder_chosen_by",
-                "label": "Movie root folder is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the root folder of a movie request. Admin: always the root folder above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. Requesters then see the folder paths. The root folder above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
                   }
                 ]
               },
@@ -329,35 +245,6 @@
                 ]
               },
               {
-                "key": "sonarr_profile_chosen_by",
-                "label": "Series quality profile is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the quality profile of a series request. Admin: always the quality profile above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The quality profile above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
-                  }
-                ]
-              },
-              {
                 "key": "sonarr_root_folder",
                 "label": "Sonarr root folder (series)",
                 "control": "ADMIN_FORM_CONTROL_SELECT",
@@ -368,35 +255,6 @@
                   {
                     "value": "default",
                     "label": "Seerr default"
-                  }
-                ]
-              },
-              {
-                "key": "sonarr_folder_chosen_by",
-                "label": "Series root folder is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the root folder of a series request. Admin: always the root folder above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. Requesters then see the folder paths. The root folder above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
                   }
                 ]
               },
@@ -487,9 +345,7 @@
                 "field_keys": [
                   "radarr_server_id",
                   "radarr_profile_id",
-                  "radarr_profile_chosen_by",
                   "radarr_root_folder",
-                  "radarr_folder_chosen_by",
                   "radarr_4k_server_id",
                   "radarr_4k_profile_id",
                   "radarr_4k_root_folder"
@@ -504,9 +360,7 @@
                 "field_keys": [
                   "sonarr_server_id",
                   "sonarr_profile_id",
-                  "sonarr_profile_chosen_by",
                   "sonarr_root_folder",
-                  "sonarr_folder_chosen_by",
                   "sonarr_4k_server_id",
                   "sonarr_4k_profile_id",
                   "sonarr_4k_root_folder"
@@ -524,27 +378,13 @@
       "description": "Fulfill movie requests directly in Radarr.",
       "request_router": {
         "supports_seasons": false,
-        "reports_download_progress": true,
-        "requester_options": [
-          {
-            "field": "quality_profile_id",
-            "media_type": "movie",
-            "label": "Quality profile",
-            "chooser_field": "quality_profile_chosen_by"
-          },
-          {
-            "field": "root_folder",
-            "media_type": "movie",
-            "label": "Folder",
-            "chooser_field": "root_folder_chosen_by"
-          }
-        ]
+        "reports_download_progress": true
       },
       "config_schema": [
         {
           "key": "connection",
           "title": "Connection",
-          "json_schema": "{\"type\":\"object\",\"properties\":{\"service_kind\":{\"type\":\"string\"},\"root_folder\":{\"type\":\"string\"},\"quality_profile_id\":{\"type\":\"string\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"is_default\":{\"type\":\"boolean\"},\"is_4k\":{\"type\":\"boolean\"},\"is_default_4k\":{\"type\":\"boolean\"},\"search_on_add\":{\"type\":\"boolean\"},\"minimum_availability\":{\"type\":\"string\"},\"anime_enabled\":{\"type\":\"boolean\"},\"anime_root_folder\":{\"type\":\"string\"},\"anime_quality_profile_id\":{\"type\":\"integer\"},\"anime_tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"quality_profile_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]},\"root_folder_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]}}}",
+          "json_schema": "{\"type\":\"object\",\"properties\":{\"service_kind\":{\"type\":\"string\"},\"root_folder\":{\"type\":\"string\"},\"quality_profile_id\":{\"type\":\"string\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"is_default\":{\"type\":\"boolean\"},\"is_4k\":{\"type\":\"boolean\"},\"is_default_4k\":{\"type\":\"boolean\"},\"search_on_add\":{\"type\":\"boolean\"},\"minimum_availability\":{\"type\":\"string\"},\"anime_enabled\":{\"type\":\"boolean\"},\"anime_root_folder\":{\"type\":\"string\"},\"anime_quality_profile_id\":{\"type\":\"integer\"},\"anime_tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}}}",
           "admin_form": {
             "submit_label": "Save connection",
             "fields": [
@@ -569,53 +409,11 @@
                 "dynamic_options": true
               },
               {
-                "key": "root_folder_chosen_by",
-                "label": "Root folder is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the root folder of a request. Admin: always the root folder above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The root folder above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Anime requests keep the anime root folder when one is set. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ]
-              },
-              {
                 "key": "quality_profile_id",
                 "label": "Quality profile",
                 "control": "ADMIN_FORM_CONTROL_SELECT",
                 "required": true,
                 "dynamic_options": true
-              },
-              {
-                "key": "quality_profile_chosen_by",
-                "label": "Quality profile is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the quality profile of a request. Admin: always the quality profile above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The quality profile above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Anime requests keep the anime quality profile when one is set. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ]
               },
               {
                 "key": "tags",
@@ -731,9 +529,7 @@
                 "field_keys": [
                   "service_kind",
                   "root_folder",
-                  "root_folder_chosen_by",
                   "quality_profile_id",
-                  "quality_profile_chosen_by",
                   "tags",
                   "is_default",
                   "is_4k",
@@ -766,27 +562,13 @@
       "description": "Fulfill series requests directly in Sonarr.",
       "request_router": {
         "supports_seasons": true,
-        "reports_download_progress": true,
-        "requester_options": [
-          {
-            "field": "quality_profile_id",
-            "media_type": "series",
-            "label": "Quality profile",
-            "chooser_field": "quality_profile_chosen_by"
-          },
-          {
-            "field": "root_folder",
-            "media_type": "series",
-            "label": "Folder",
-            "chooser_field": "root_folder_chosen_by"
-          }
-        ]
+        "reports_download_progress": true
       },
       "config_schema": [
         {
           "key": "connection",
           "title": "Connection",
-          "json_schema": "{\"type\":\"object\",\"properties\":{\"service_kind\":{\"type\":\"string\"},\"root_folder\":{\"type\":\"string\"},\"quality_profile_id\":{\"type\":\"string\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"is_default\":{\"type\":\"boolean\"},\"is_4k\":{\"type\":\"boolean\"},\"is_default_4k\":{\"type\":\"boolean\"},\"search_on_add\":{\"type\":\"boolean\"},\"monitor\":{\"type\":\"string\"},\"series_type\":{\"type\":\"string\"},\"season_folder\":{\"type\":\"boolean\"},\"metadata_language\":{\"type\":\"integer\"},\"anime_enabled\":{\"type\":\"boolean\"},\"anime_root_folder\":{\"type\":\"string\"},\"anime_quality_profile_id\":{\"type\":\"integer\"},\"anime_tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"quality_profile_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]},\"root_folder_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]}}}",
+          "json_schema": "{\"type\":\"object\",\"properties\":{\"service_kind\":{\"type\":\"string\"},\"root_folder\":{\"type\":\"string\"},\"quality_profile_id\":{\"type\":\"string\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"is_default\":{\"type\":\"boolean\"},\"is_4k\":{\"type\":\"boolean\"},\"is_default_4k\":{\"type\":\"boolean\"},\"search_on_add\":{\"type\":\"boolean\"},\"monitor\":{\"type\":\"string\"},\"series_type\":{\"type\":\"string\"},\"season_folder\":{\"type\":\"boolean\"},\"metadata_language\":{\"type\":\"integer\"},\"anime_enabled\":{\"type\":\"boolean\"},\"anime_root_folder\":{\"type\":\"string\"},\"anime_quality_profile_id\":{\"type\":\"integer\"},\"anime_tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}}}",
           "admin_form": {
             "submit_label": "Save connection",
             "fields": [
@@ -811,53 +593,11 @@
                 "dynamic_options": true
               },
               {
-                "key": "root_folder_chosen_by",
-                "label": "Root folder is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the root folder of a request. Admin: always the root folder above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The root folder above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Anime requests keep the anime root folder when one is set. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ]
-              },
-              {
                 "key": "quality_profile_id",
                 "label": "Quality profile",
                 "control": "ADMIN_FORM_CONTROL_SELECT",
                 "required": true,
                 "dynamic_options": true
-              },
-              {
-                "key": "quality_profile_chosen_by",
-                "label": "Quality profile is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the quality profile of a request. Admin: always the quality profile above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The quality profile above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Anime requests keep the anime quality profile when one is set. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ]
               },
               {
                 "key": "tags",
@@ -1019,9 +759,7 @@
                 "field_keys": [
                   "service_kind",
                   "root_folder",
-                  "root_folder_chosen_by",
                   "quality_profile_id",
-                  "quality_profile_chosen_by",
                   "tags",
                   "is_default",
                   "is_4k",
@@ -1068,39 +806,13 @@
             "label": "Downloading",
             "detail": "HolyArrs is downloading it."
           }
-        },
-        "requester_options": [
-          {
-            "field": "movie_pick_rules",
-            "media_type": "movie",
-            "label": "Pick rules",
-            "chooser_field": "movie_pick_rules_chosen_by"
-          },
-          {
-            "field": "movie_library_folder",
-            "media_type": "movie",
-            "label": "Folder",
-            "chooser_field": "movie_library_folder_chosen_by"
-          },
-          {
-            "field": "show_pick_rules",
-            "media_type": "series",
-            "label": "Pick rules",
-            "chooser_field": "show_pick_rules_chosen_by"
-          },
-          {
-            "field": "show_library_folder",
-            "media_type": "series",
-            "label": "Folder",
-            "chooser_field": "show_library_folder_chosen_by"
-          }
-        ]
+        }
       },
       "config_schema": [
         {
           "key": "connection",
           "title": "HolyArrs",
-          "json_schema": "{\"type\":\"object\",\"properties\":{\"supports_4k\":{\"type\":\"boolean\"},\"hd_quality\":{\"type\":\"string\"},\"fourk_quality\":{\"type\":\"string\"},\"movie_pick_rules\":{\"type\":\"string\"},\"show_pick_rules\":{\"type\":\"string\"},\"approval_mode\":{\"type\":\"string\",\"enum\":[\"silo\",\"holyarrs\"]},\"movie_library_folder\":{\"type\":\"string\"},\"show_library_folder\":{\"type\":\"string\"},\"movie_pick_rules_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]},\"show_pick_rules_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]},\"movie_library_folder_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]},\"show_library_folder_chosen_by\":{\"type\":\"string\",\"enum\":[\"admin\",\"requester\",\"approver\"]}}}",
+          "json_schema": "{\"type\":\"object\",\"properties\":{\"supports_4k\":{\"type\":\"boolean\"},\"hd_quality\":{\"type\":\"string\"},\"fourk_quality\":{\"type\":\"string\"},\"movie_pick_rules\":{\"type\":\"string\"},\"show_pick_rules\":{\"type\":\"string\"},\"approval_mode\":{\"type\":\"string\",\"enum\":[\"silo\",\"holyarrs\"]},\"movie_library_folder\":{\"type\":\"string\"},\"show_library_folder\":{\"type\":\"string\"}}}",
           "admin_form": {
             "submit_label": "Save connection",
             "fields": [
@@ -1187,35 +899,6 @@
                 ]
               },
               {
-                "key": "movie_pick_rules_chosen_by",
-                "label": "Movie Pick rules are chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the Pick rules of a request. Admin: always the Pick rules above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The Pick rules above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Applies to HD requests; HolyArrs uses its 4K Pick rules for 4K. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
-                  }
-                ]
-              },
-              {
                 "key": "show_pick_rules",
                 "label": "Pick rules for HD series",
                 "control": "ADMIN_FORM_CONTROL_SELECT",
@@ -1226,35 +909,6 @@
                   {
                     "value": "default",
                     "label": "HolyArrs default"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
-                  }
-                ]
-              },
-              {
-                "key": "show_pick_rules_chosen_by",
-                "label": "Series Pick rules are chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the Pick rules of a request. Admin: always the Pick rules above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The Pick rules above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Applies to HD requests; HolyArrs uses its 4K Pick rules for 4K. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
                   }
                 ],
                 "show_when": [
@@ -1289,35 +943,6 @@
                 ]
               },
               {
-                "key": "movie_library_folder_chosen_by",
-                "label": "Movies folder is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the Library folder of a request. Admin: always the Library folder above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The Library folder above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Applies to HD requests; HolyArrs places 4K copies by its 4K settings. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
-                  }
-                ]
-              },
-              {
                 "key": "show_library_folder",
                 "label": "Series: Library folder",
                 "control": "ADMIN_FORM_CONTROL_SELECT",
@@ -1328,35 +953,6 @@
                   {
                     "value": "default",
                     "label": "HolyArrs default (request settings or storage groups)"
-                  }
-                ],
-                "show_when": [
-                  {
-                    "field": "approval_mode",
-                    "equals": [
-                      "silo"
-                    ]
-                  }
-                ]
-              },
-              {
-                "key": "show_library_folder_chosen_by",
-                "label": "Series folder is chosen by",
-                "control": "ADMIN_FORM_CONTROL_SELECT",
-                "default_value": "admin",
-                "description": "Who picks the Library folder of a request. Admin: always the Library folder above. Requester: the person requesting picks one, and an admin can change it when approving. Admin on approval: the admin picks one when approving. The Library folder above stays the preselected value, and applies when nobody picks, such as for requests approved automatically. Applies to HD requests; HolyArrs places 4K copies by its 4K settings. Needs a Silo server that supports request options.",
-                "options": [
-                  {
-                    "value": "admin",
-                    "label": "Admin (the setting above)"
-                  },
-                  {
-                    "value": "requester",
-                    "label": "Requester"
-                  },
-                  {
-                    "value": "approver",
-                    "label": "Admin on approval"
                   }
                 ],
                 "show_when": [
@@ -1390,27 +986,23 @@
               {
                 "key": "pick_rules",
                 "title": "Pick rules (quality profiles)",
-                "description": "Which HolyArrs Pick rules (quality profiles) HD requests are approved with, and who picks them. Only when Silo approves. In a Silo routing rule, set only the field for that rule's media type.",
+                "description": "Which HolyArrs Pick rules (quality profiles) HD requests are approved with. Only when Silo approves. In a Silo routing rule, set only the field for that rule's media type.",
                 "collapsible": true,
                 "collapsed_default": true,
                 "field_keys": [
                   "movie_pick_rules",
-                  "movie_pick_rules_chosen_by",
-                  "show_pick_rules",
-                  "show_pick_rules_chosen_by"
+                  "show_pick_rules"
                 ]
               },
               {
                 "key": "library_folders",
                 "title": "Library folders",
-                "description": "Which HolyArrs Library folder new titles are approved into, and who picks it. Only when Silo approves. In a Silo routing rule, set only the field for that rule's media type.",
+                "description": "Which HolyArrs Library folder new titles are approved into. Only when Silo approves. In a Silo routing rule, set only the field for that rule's media type.",
                 "collapsible": true,
                 "collapsed_default": true,
                 "field_keys": [
                   "movie_library_folder",
-                  "movie_library_folder_chosen_by",
-                  "show_library_folder",
-                  "show_library_folder_chosen_by"
+                  "show_library_folder"
                 ]
               }
             ]

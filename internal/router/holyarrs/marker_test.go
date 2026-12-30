@@ -31,9 +31,7 @@ func TestRouteApprovalInHolyArrsSurvivesSavedSiloConfig(t *testing.T) {
 	}
 }
 
-// The requester picked a folder; the first approval failed. The retry, made
-// with the saved config (no pick), must still send the requester's folder.
-func TestRetryKeepsTheRequestPicks(t *testing.T) {
+func TestRetryKeepsRouteOverrides(t *testing.T) {
 	f := newFake(t)
 	fail := true
 	f.onApprove = func(w http.ResponseWriter, id int64) bool {
@@ -44,8 +42,8 @@ func TestRetryKeepsTheRequestPicks(t *testing.T) {
 		}
 		return false
 	}
-	picked := f.conn("c1", map[string]any{"movie_library_folder": "11", "movie_pick_rules": "7"})
-	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, picked))
+	routed := f.conn("c1", map[string]any{"movie_library_folder": "11", "movie_pick_rules": "7"})
+	tg := one(t, fulfill(t, movie, []*pluginv1.RequestedQuality{hd}, routed))
 	if tg.ExternalId != "101~a7.11.h.standard" {
 		t.Fatalf("target = %+v", tg)
 	}

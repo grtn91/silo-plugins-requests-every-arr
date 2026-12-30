@@ -16,7 +16,7 @@ const (
 // whose Seerr has a separate 4K server.
 //
 // ServerID, ProfileID and RootFolder are set only when the connection (or a
-// Silo route's override, or the requester) picks them; unset leaves Seerr its
+// Silo route override) specifies them; unset leaves Seerr its
 // default server and that server's own profile and folder. ServerID is a
 // pointer because Seerr numbers servers from 0. Seerr honours the three only
 // for an API key whose owner may manage requests, which an admin's key may.

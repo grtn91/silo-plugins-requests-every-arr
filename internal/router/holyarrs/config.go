@@ -3,7 +3,6 @@ package holyarrsrouter
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"net/url"
 	"strconv"
@@ -11,7 +10,6 @@ import (
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 
-	"github.com/grtn91/silo-plugins-requests-every-arr/internal/chooser"
 	"github.com/grtn91/silo-plugins-requests-every-arr/internal/holyarrs"
 )
 
@@ -37,13 +35,6 @@ const (
 	approvalSilo     = "silo"
 	approvalHolyArrs = "holyarrs"
 )
-
-// The "chosen by" selects of the four settings a requester or an approving
-// admin may pick for one request (Silo requester options).
-var chooserFields = []string{
-	"movie_pick_rules_chosen_by", "movie_library_folder_chosen_by",
-	"show_pick_rules_chosen_by", "show_library_folder_chosen_by",
-}
 
 // pickRulesDefault is the select value for "HolyArrs default": approve with
 // no pick_rules_id, so HolyArrs applies its request settings. It is not empty
@@ -86,8 +77,6 @@ type Connection struct {
 	// into; 0 (or absent) leaves HolyArrs' request settings and storage groups.
 	LibraryFolders map[string]int64
 
-	// choosers holds the raw "chosen by" selects.
-	choosers map[string]any
 	// fieldErrs holds config values that are present but malformed.
 	fieldErrs map[string]string
 }
@@ -105,7 +94,6 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 		FourKQuality:   holyarrs.QualityFourK,
 		PickRules:      map[string]int64{},
 		LibraryFolders: map[string]int64{},
-		choosers:       map[string]any{},
 		fieldErrs:      map[string]string{},
 	}
 	cfg := c.GetConfig()
@@ -125,11 +113,6 @@ func connectionFromRouter(c *pluginv1.RouterConnection) Connection {
 	for _, f := range libraryFolderFields {
 		if id := idField(m, f.key, "a HolyArrs Library folder id", conn.fieldErrs); id > 0 {
 			conn.LibraryFolders[f.kind] = id
-		}
-	}
-	for _, f := range chooserFields {
-		if v, ok := m[f]; ok {
-			conn.choosers[f] = v
 		}
 	}
 	return conn
@@ -292,7 +275,6 @@ func (c Connection) FieldErrors() map[string]string {
 	if _, bad := out[keyFourKQuality]; !bad && c.Supports4K && c.FourKQuality == c.HDQuality {
 		out[keyFourKQuality] = "fourk_quality must differ from hd_quality"
 	}
-	maps.Copy(out, chooser.FieldErrors(c.choosers, chooserFields...))
 	if !c.AutoApprove {
 		for _, f := range pickRulesFields {
 			if _, bad := out[f.key]; !bad && c.PickRules[f.kind] > 0 {
@@ -302,13 +284,6 @@ func (c Connection) FieldErrors() map[string]string {
 		for _, f := range libraryFolderFields {
 			if _, bad := out[f.key]; !bad && c.LibraryFolders[f.kind] > 0 {
 				out[f.key] = f.key + " is applied when Silo approves the request; set approval to Silo or set it to HolyArrs default"
-			}
-		}
-		for field, msg := range chooser.RequireAdmin(c.choosers,
-			"with approval in HolyArrs, HolyArrs' admins pick this in HolyArrs; set it to Admin or set approval to Silo",
-			chooserFields...) {
-			if _, bad := out[field]; !bad {
-				out[field] = msg
 			}
 		}
 	}

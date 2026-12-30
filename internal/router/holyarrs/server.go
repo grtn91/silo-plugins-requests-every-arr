@@ -339,7 +339,7 @@ func fulfillOne(ctx context.Context, conn Connection, q *pluginv1.RequestedQuali
 	// Silo approved this request, so with approval in Silo the plugin
 	// approves a waiting ask for the title, whether it made the ask or joined
 	// one. Approval happens here, with the config Silo resolved for this
-	// request (route overrides and request picks included). Anything left to
+	// request (including route overrides). Anything left to
 	// retry is recorded in the external id (see targetref.go).
 	body := conn.ApproveFor(ask, q.GetIs4K())
 	var pending *pendingApproval
@@ -476,7 +476,7 @@ func approve(ctx context.Context, client *holyarrs.Client, ask *holyarrs.Ask, bo
 		// HolyArrs' storage group leaves the folder to a person. Retrying
 		// changes nothing until someone picks one, so say who can.
 		return ask, fmt.Sprintf("not approved yet: HolyArrs' storage group %q leaves the Library folder to a person; "+
-			"approve this request in HolyArrs and pick the folder there (a Library folder set on the connection, or picked by the approver, helps later requests)", eb.StorageGroup)
+			"approve this request in HolyArrs and pick the folder there (a Library folder set on the connection helps later requests)", eb.StorageGroup)
 	}
 	why := "no usable answer"
 	if err != nil {
@@ -512,8 +512,8 @@ func choicesNotApplied(body holyarrs.ApproveBody) string {
 // targetref.go), with the recorded body, so an approval that failed at
 // Fulfill (HolyArrs says to approve again when its metadata server was slow)
 // heals without an admin. It never decides approval from the config it is
-// handed: Silo polls with the saved config, without route overrides or
-// request picks. Targets whose connection is missing, whose id is malformed,
+// handed: Silo polls with the saved config, without route overrides.
+// Targets whose connection is missing, whose id is malformed,
 // or whose read fails transiently are left out so their last status stands.
 func (s *Server) CheckStatus(ctx context.Context, req *pluginv1.CheckStatusRequest) (*pluginv1.CheckStatusResponse, error) {
 	type connState struct {
